@@ -1,5 +1,6 @@
-// eslint-disable-next-line sonarjs/todo-tag
-// TODO: Rewrite this startup cloud-sync E2E spec for Firebase emulators (legacy Google Drive OAuth flow was removed).
+// Runs against the Firebase Auth + Firestore emulators. The account and its
+// cloud profile exist before the app starts (another device created them), so
+// a fresh install signs in from the first-run prompt and imports the profile.
 import { waitForAppReady } from '../../helpers/setup.js';
 import { navigateTo, verifyActiveView } from '../../helpers/navigation.js';
 import { isMediaVisible } from '../../helpers/library.js';
@@ -9,17 +10,17 @@ import {
   runSyncNow,
   waitForSyncCardText,
 } from '../../helpers/sync.js';
-import { readRemoteProfile, seedRemoteSyncProfile, waitForRemoteProfileCount } from '../../helpers/sync-mock.js';
+import { readRemoteProfile, seedRemoteSyncProfile, waitForRemoteProfileCount } from '../../helpers/firebase-sync.js';
 
 const REMOTE_PROFILE_NAME = 'REMOTEUSER';
 const REMOTE_MEDIA_TITLE = 'Remote First Sync Title';
-const REMOTE_DESCRIPTION = 'Imported from the fake Google Drive startup sync flow.';
+const REMOTE_DESCRIPTION = 'Imported on first run from the account\'s existing cloud profile.';
 
 describe('CUJ: Startup Cloud Sync', () => {
   let remoteProfileId = '';
 
   before(async () => {
-    remoteProfileId = seedRemoteSyncProfile({
+    remoteProfileId = await seedRemoteSyncProfile({
       profileName: REMOTE_PROFILE_NAME,
       media: [{
         title: REMOTE_MEDIA_TITLE,
@@ -42,7 +43,7 @@ describe('CUJ: Startup Cloud Sync', () => {
     await completeFirstRunSyncImport(REMOTE_PROFILE_NAME);
 
     expect(await verifyActiveView('dashboard')).toBe(true);
-    expect(readRemoteProfile(remoteProfileId).snapshot.profile.profile_name).toBe(REMOTE_PROFILE_NAME);
+    expect((await readRemoteProfile(remoteProfileId)).snapshot.profile.profile_name).toBe(REMOTE_PROFILE_NAME);
 
     await navigateTo('media');
     expect(await verifyActiveView('media')).toBe(true);
@@ -72,7 +73,7 @@ describe('CUJ: Startup Cloud Sync', () => {
     await navigateTo('profile');
     await runSyncNow('Cloud Sync completed successfully');
 
-    const upgraded = readRemoteProfile(remoteProfileId);
+    const upgraded = await readRemoteProfile(remoteProfileId);
     expect(upgraded.manifest.db_schema_version).toBe(8);
     expect(upgraded.snapshot.db_schema_version).toBe(8);
   });

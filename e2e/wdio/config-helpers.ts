@@ -28,7 +28,7 @@ export async function seedSyncBackupFixture(testDirectory: string): Promise<void
   writeFileSync(syncConfigPath, JSON.stringify({
     sync_profile_id: 'prof_e2e_test',
     profile_name: 'E2E Test Profile',
-    google_account_email: 'test@example.com',
+    account_email: 'test@example.com',
     remote_manifest_name: 'kechimochi-manifest-prof_e2e_test.json',
     last_sync_status: 'clean',
     device_name: 'E2E Device',

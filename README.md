@@ -63,14 +63,14 @@ Customizable themes and a profile picture let you personalize the app while keep
 
 ### Cloud Sync
 
-Desktop and Android builds support optional Google Drive cloud sync, allowing you to keep your media library, activity logs, milestones, settings, and profile picture in sync across multiple devices or installations.
+Desktop, Android and iOS builds support optional cloud sync through an AichiMochi account (Firebase), allowing you to keep your media library, activity logs, milestones, settings, and profile picture in sync across multiple devices or installations.
 
 Media sync uses a private stable identity. If local and cloud independently contain the same exact title and variant under different identities, sync pauses before changing the database and asks you to either combine their histories or rename one entry and keep both.
 
-*   **Sign in with Google**: Authenticate with a Google account directly from the profile tab.
+*   **AichiMochi Account**: Create an account or sign in with email and password from the profile tab; sign out or delete the account and all of its cloud data from the same place. Local data always stays on the device.
 *   **Conflict Resolution**: Per-field conflict review when changes from different devices cannot be merged automatically.
 *   **Recovery Actions**: Force-publish local state or restore from the remote snapshot when needed.
-*   **Safety Backups**: Kechimochi creates a local emergency backup ZIP before any sync operation that overwrites local data.
+*   **Safety Backups**: AichiMochi creates a local emergency backup ZIP before any sync operation that overwrites local data.
 
 ### Reading Analysis
 

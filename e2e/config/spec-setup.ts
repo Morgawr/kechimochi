@@ -2,7 +2,7 @@
  * Declarative per-spec setup registry.
  *
  * Maps a spec basename (without ".spec.ts") to the options that
- * prepareTestDir() and the sync-mock wiring need. Any spec not listed here
+ * prepareTestDir() and the Firebase-emulator sync wiring need. Any spec not listed here
  * receives the plain defaults (seeded fixture DB, no sync mock, no special
  * settings).
  *
@@ -34,10 +34,17 @@ export interface SpecSetupDescriptor {
   freshInstall?: boolean;
 
   /**
-   * When true, a local sync-mock HTTP server is started and its endpoint URLs
-   * are injected into the app environment.
+   * When true, the app is pointed at the Firebase Auth + Firestore emulators
+   * (which must be running) and a fresh account is prepared for the spec
+   * (see e2e/helpers/firebase-sync.ts).
    */
-  needsSyncMock?: boolean;
+  needsFirebaseSync?: boolean;
+
+  /**
+   * With needsFirebaseSync: create the account before the app starts, so the
+   * spec signs in (and can seed remote data first) instead of signing up.
+   */
+  precreateSyncAccount?: boolean;
 
   /**
    * When true, the sync-backup fixture (two pre-existing ZIP files + a
@@ -74,7 +81,8 @@ const DEFAULT_DESCRIPTOR: Required<SpecSetupDescriptor> = {
   extraSettings: {},
   overrideSchemaVersion: undefined as unknown as number,
   freshInstall: false,
-  needsSyncMock: false,
+  needsFirebaseSync: false,
+  precreateSyncAccount: false,
   needsSyncBackupFixture: false,
   needsDatabaseRecoveryFixture: false,
   needsTokenStoreOverride: false,
@@ -99,17 +107,19 @@ const SPEC_SETUP_REGISTRY: Record<string, SpecSetupDescriptor> = {
     },
   },
 
-  // Full sync-mock server + file-backed token store.
+  // Firebase emulators (account created through the app) + file-backed token store.
   'cloud-sync': {
-    needsSyncMock: true,
+    needsFirebaseSync: true,
     needsTokenStoreOverride: true,
   },
 
-  // Fresh-install (no fixture data), sync-mock, token store override, and
+  // Fresh-install (no fixture data), Firebase emulators with a pre-created
+  // account holding a remote profile, token store override, and
   // legacy-migration skip so the first-run prompt appears.
   'startup-cloud-sync': {
     freshInstall: true,
-    needsSyncMock: true,
+    needsFirebaseSync: true,
+    precreateSyncAccount: true,
     needsTokenStoreOverride: true,
     skipLegacyLocalProfileMigration: true,
   },
