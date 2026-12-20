@@ -273,36 +273,44 @@ impl FirebaseSyncClient {
         manifest: &RemoteSyncManifest,
         expected_update_time: Option<&str>,
     ) -> Result<(), FirebaseHttpError> {
-        let mut url =
-            Url::parse(&self.profile_document_url(uid, &manifest.profile_id)).map_err(|e| {
-                FirebaseHttpError {
-                    status: StatusCode::BAD_REQUEST,
-                    api_status: None,
-                    message: e.to_string(),
-                }
-            })?;
-        match expected_update_time {
-            Some(update_time) => url
-                .query_pairs_mut()
-                .append_pair("currentDocument.updateTime", update_time),
-            None => url
-                .query_pairs_mut()
-                .append_pair("currentDocument.exists", "false"),
-        };
+        validate_path_segment("profile id", &manifest.profile_id).map_err(|message| {
+            FirebaseHttpError {
+                status: StatusCode::BAD_REQUEST,
+                api_status: None,
+                message,
+            }
+        })?;
         let manifest_json = serde_json::to_string(manifest).map_err(|e| FirebaseHttpError {
             status: StatusCode::BAD_REQUEST,
             api_status: None,
             message: e.to_string(),
         })?;
+        // The precondition goes through `documents:commit`: it is applied
+        // atomically with the write, and (unlike PATCH query parameters) the
+        // emulator honours it too.
+        let precondition = match expected_update_time {
+            Some(update_time) => json!({ "updateTime": update_time }),
+            None => json!({ "exists": false }),
+        };
         let body = json!({
-            "fields": {
-                MANIFEST_FIELD: { "stringValue": manifest_json },
-                "remote_generation": { "integerValue": manifest.remote_generation.to_string() },
-                "snapshot_id": { "stringValue": manifest.snapshot_id },
-                "updated_at": { "stringValue": manifest.updated_at },
-            }
+            "writes": [{
+                "update": {
+                    "name": format!(
+                        "projects/{}/databases/(default)/documents/users/{uid}/profiles/{}",
+                        self.config.project_id, manifest.profile_id
+                    ),
+                    "fields": {
+                        MANIFEST_FIELD: { "stringValue": manifest_json },
+                        "remote_generation": { "integerValue": manifest.remote_generation.to_string() },
+                        "snapshot_id": { "stringValue": manifest.snapshot_id },
+                        "updated_at": { "stringValue": manifest.updated_at },
+                    }
+                },
+                "currentDocument": precondition,
+            }]
         });
-        self.send_json::<Value>(Method::PATCH, url.as_str(), id_token, Some(&body))
+        let commit_url = format!("{}:commit", self.documents_root());
+        self.send_json::<Value>(Method::POST, &commit_url, id_token, Some(&body))
             .await
             .map(|_| ())
     }
@@ -992,5 +1000,352 @@ mod tests {
         assert_eq!(metadata.id, "users/u/blobs/abc");
         assert_eq!(metadata.name, "abc");
         assert_eq!(metadata.size.as_deref(), Some("12"));
+    }
+}
+
+/// End-to-end checks against the Firebase Emulator Suite. Skipped unless
+/// `FIREBASE_EMULATOR=1`; start the emulators first:
+///
+/// ```text
+/// firebase emulators:start --project demo-kechimochi --only auth,firestore,storage
+/// FIREBASE_EMULATOR=1 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+///   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 \
+///   cargo test firebase_emulator -- --nocapture
+/// ```
+#[cfg(test)]
+mod firebase_emulator_tests {
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    use rusqlite::Connection;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::db;
+    use crate::models::{ActivityLog, Media};
+    use crate::sync_auth::tests::MemoryTokenStore;
+    use crate::sync_orchestrator;
+
+    fn emulator_config() -> Option<FirebaseConfig> {
+        if std::env::var("FIREBASE_EMULATOR").ok().as_deref() != Some("1") {
+            eprintln!("skipping: set FIREBASE_EMULATOR=1 with the emulators running");
+            return None;
+        }
+        Some(FirebaseConfig::from_env().expect("emulator host variables must be set"))
+    }
+
+    fn unique_email(tag: &str) -> String {
+        format!("{tag}-{}@example.com", uuid::Uuid::new_v4().simple())
+    }
+
+    fn device() -> (TempDir, Arc<Mutex<Connection>>) {
+        let dir = TempDir::new().unwrap();
+        let conn = db::init_db(dir.path().to_path_buf(), Some("Tester")).unwrap();
+        (dir, Arc::new(Mutex::new(conn)))
+    }
+
+    fn add_media_with_log(conn: &Arc<Mutex<Connection>>, title: &str, minutes: i64) {
+        let conn = conn.lock().unwrap();
+        let media_id = db::add_media_with_id(
+            &conn,
+            &Media {
+                id: None,
+                uid: None,
+                title: title.to_string(),
+                variant: String::new(),
+                default_activity_type: "Reading".to_string(),
+                status: "Active".to_string(),
+                language: "Japanese".to_string(),
+                description: String::new(),
+                cover_image: String::new(),
+                extra_data: "{}".to_string(),
+                content_type: "Novel".to_string(),
+                tracking_status: "Ongoing".to_string(),
+            },
+        )
+        .unwrap();
+        add_log(&conn, media_id, minutes);
+    }
+
+    fn add_log(conn: &Connection, media_id: i64, minutes: i64) {
+        db::add_log(
+            conn,
+            &ActivityLog {
+                id: None,
+                media_id,
+                duration_minutes: minutes,
+                characters: 0,
+                date: "2026-12-20".to_string(),
+                date_precision: db::DatePrecision::Day,
+                activity_type: "Reading".to_string(),
+                notes: String::new(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn total_minutes(conn: &Arc<Mutex<Connection>>) -> i64 {
+        db::get_logs(&conn.lock().unwrap())
+            .unwrap()
+            .iter()
+            .map(|log| log.duration_minutes)
+            .sum()
+    }
+
+    fn media_id(conn: &Arc<Mutex<Connection>>, title: &str) -> i64 {
+        db::get_all_media(&conn.lock().unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|media| media.title == title)
+            .and_then(|media| media.id)
+            .unwrap()
+    }
+
+    fn mark_dirty(app_dir: &Path) {
+        crate::sync_state::mark_sync_dirty_if_configured(app_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn firebase_emulator_two_devices_sync_through_one_account() {
+        let Some(config) = emulator_config() else {
+            return;
+        };
+        let session = MemoryTokenStore::default();
+        sync_auth::sign_up(
+            &config,
+            &session,
+            &unique_email("sync"),
+            "correct horse battery",
+        )
+        .await
+        .unwrap();
+
+        // Device A publishes its library.
+        let (dir_a, conn_a) = device();
+        add_media_with_log(&conn_a, "葬送のフリーレン", 30);
+        sync_orchestrator::create_remote_sync_profile(
+            dir_a.path(),
+            &conn_a,
+            &config,
+            &session,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Device B, same account, finds and attaches the profile.
+        let profiles = sync_orchestrator::list_remote_sync_profiles(&config, &session)
+            .await
+            .unwrap();
+        assert_eq!(profiles.len(), 1);
+        let (dir_b, conn_b) = device();
+        sync_orchestrator::attach_remote_sync_profile(
+            dir_b.path(),
+            &conn_b,
+            &config,
+            &session,
+            &profiles[0].profile_id,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(total_minutes(&conn_b), 30);
+
+        // B logs more time and syncs; A picks it up.
+        {
+            let id = media_id(&conn_b, "葬送のフリーレン");
+            add_log(&conn_b.lock().unwrap(), id, 45);
+        }
+        mark_dirty(dir_b.path());
+        sync_orchestrator::run_sync(dir_b.path(), &conn_b, &config, &session)
+            .await
+            .unwrap();
+        sync_orchestrator::run_sync(dir_a.path(), &conn_a, &config, &session)
+            .await
+            .unwrap();
+        assert_eq!(total_minutes(&conn_a), 75);
+    }
+
+    #[tokio::test]
+    async fn firebase_emulator_manifest_writes_are_compare_and_swap() {
+        let Some(config) = emulator_config() else {
+            return;
+        };
+        let session = MemoryTokenStore::default();
+        sync_auth::sign_up(
+            &config,
+            &session,
+            &unique_email("cas"),
+            "correct horse battery",
+        )
+        .await
+        .unwrap();
+        let client = FirebaseSyncClient::new(config.clone()).unwrap();
+
+        let first = RemoteSyncManifest::new("prof_cas", "P", "snap_1", "aa", 1, "t1", "dev_a");
+        assert!(
+            client
+                .upsert_manifest_and_confirm(&session, &first)
+                .await
+                .unwrap()
+                .race_won
+        );
+
+        // Re-creating generation 1 must not overwrite the existing document.
+        let rival_create =
+            RemoteSyncManifest::new("prof_cas", "P", "snap_x", "bb", 1, "t2", "dev_b");
+        let outcome = client
+            .upsert_manifest_and_confirm(&session, &rival_create)
+            .await
+            .unwrap();
+        assert!(!outcome.race_won);
+        assert_eq!(outcome.confirmed_manifest.snapshot_id, "snap_1");
+
+        // Two writers read generation 1; only the first write of generation 2 wins.
+        let stale = client
+            .read_manifest(&session, "prof_cas")
+            .await
+            .unwrap()
+            .unwrap();
+        let second = RemoteSyncManifest::new("prof_cas", "P", "snap_2", "cc", 2, "t3", "dev_a");
+        assert!(
+            client
+                .upsert_manifest_and_confirm(&session, &second)
+                .await
+                .unwrap()
+                .race_won
+        );
+        let uid = sync_auth::load_account_uid(&session).unwrap().unwrap();
+        let (id_token, _) = sync_auth::get_valid_id_token(&config, &session)
+            .await
+            .unwrap();
+        let rival = RemoteSyncManifest::new("prof_cas", "P", "snap_y", "dd", 2, "t4", "dev_b");
+        let error = client
+            .write_manifest_document(&uid, &id_token, &rival, Some(&stale.etag))
+            .await
+            .unwrap_err();
+        assert!(error.is_precondition_failure(), "{error:?}");
+        let current = client
+            .read_manifest(&session, "prof_cas")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.manifest.snapshot_id, "snap_2");
+    }
+
+    #[tokio::test]
+    async fn firebase_emulator_blobs_round_trip_and_account_deletion_clears_data() {
+        let Some(config) = emulator_config() else {
+            return;
+        };
+        let session = MemoryTokenStore::default();
+        let email = unique_email("blob");
+        sync_auth::sign_up(&config, &session, &email, "correct horse battery")
+            .await
+            .unwrap();
+        let client = FirebaseSyncClient::new(config.clone()).unwrap();
+
+        let bytes = b"not really a png".to_vec();
+        let hash = compute_sha256_hex(&bytes);
+        client.upload_blob(&session, &hash, &bytes).await.unwrap();
+        // A second upload of the same content is a no-op.
+        client.upload_blob(&session, &hash, &bytes).await.unwrap();
+        let files = client.list_blob_files(&session).await.unwrap();
+        assert_eq!(files.len(), 1);
+        let downloaded = client
+            .download_blob_by_id(&session, &files[&hash].id, MAX_SYNC_COVER_BLOB_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(downloaded, bytes);
+
+        let wrong = compute_sha256_hex(b"other");
+        assert!(client.upload_blob(&session, &wrong, &bytes).await.is_err());
+
+        // Another account sees none of it.
+        let other = MemoryTokenStore::default();
+        sync_auth::sign_up(
+            &config,
+            &other,
+            &unique_email("other"),
+            "correct horse battery",
+        )
+        .await
+        .unwrap();
+        assert!(client.list_blob_files(&other).await.unwrap().is_empty());
+        assert!(client
+            .download_blob_by_id(&other, &files[&hash].id, MAX_SYNC_COVER_BLOB_BYTES)
+            .await
+            .is_err());
+
+        // Account deletion wipes the cloud data and the login.
+        let manifest = RemoteSyncManifest::new("prof_del", "P", "snap_1", "aa", 1, "t", "dev");
+        client
+            .upsert_manifest_and_confirm(&session, &manifest)
+            .await
+            .unwrap();
+        client.delete_all_account_data(&session).await.unwrap();
+        assert!(client.list_blob_files(&session).await.unwrap().is_empty());
+        assert!(client
+            .list_remote_sync_profiles(&session)
+            .await
+            .unwrap()
+            .is_empty());
+        sync_auth::delete_account(&config, &session, "correct horse battery")
+            .await
+            .unwrap();
+        assert!(session.load_session().unwrap().is_none());
+        let fresh = MemoryTokenStore::default();
+        assert!(
+            sync_auth::sign_in(&config, &fresh, &email, "correct horse battery")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn firebase_emulator_sign_in_errors_are_friendly() {
+        let Some(config) = emulator_config() else {
+            return;
+        };
+        let session = MemoryTokenStore::default();
+        let email = unique_email("auth");
+        sync_auth::sign_up(&config, &session, &email, "correct horse battery")
+            .await
+            .unwrap();
+        let duplicate = sync_auth::sign_up(
+            &config,
+            &MemoryTokenStore::default(),
+            &email,
+            "another password",
+        )
+        .await
+        .unwrap_err();
+        assert!(duplicate.contains("already exists"), "{duplicate}");
+        let wrong = sync_auth::sign_in(
+            &config,
+            &MemoryTokenStore::default(),
+            &email,
+            "wrong password",
+        )
+        .await
+        .unwrap_err();
+        assert!(wrong.contains("incorrect"), "{wrong}");
+        sync_auth::send_password_reset(&config, &email)
+            .await
+            .unwrap();
+
+        // An expired ID token is refreshed transparently.
+        let mut stored = session.load_session().unwrap().unwrap();
+        stored.id_token_expires_at = Some("2000-01-01T00:00:00Z".to_string());
+        session.save_session(&stored).unwrap();
+        let (token, uid) = sync_auth::get_valid_id_token(&config, &session)
+            .await
+            .unwrap();
+        assert_eq!(uid, stored.uid);
+        assert!(!token.is_empty());
+        // The emulator can return an identical token within the same second,
+        // so check that the refresh stored a new expiry instead.
+        let refreshed = session.load_session().unwrap().unwrap();
+        assert_ne!(refreshed.id_token_expires_at, stored.id_token_expires_at);
     }
 }
