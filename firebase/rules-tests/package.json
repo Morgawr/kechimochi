@@ -1,0 +1,14 @@
+{
+  "name": "kechimochi-firebase-rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.1",
+    "vitest": "^5.1.2"
+  }
+}
