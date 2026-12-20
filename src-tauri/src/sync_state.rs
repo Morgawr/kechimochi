@@ -79,8 +79,11 @@ pub enum SyncLifecycleStatus {
 pub struct SyncConfig {
     pub sync_profile_id: String,
     pub profile_name: String,
+    #[serde(default, alias = "google_account_email")]
+    pub account_email: Option<String>,
+    /// Firebase uid of the account this device's profile is linked to.
     #[serde(default)]
-    pub google_account_email: Option<String>,
+    pub account_uid: Option<String>,
     pub remote_manifest_name: String,
     #[serde(default)]
     pub last_confirmed_snapshot_id: Option<String>,
@@ -175,13 +178,13 @@ pub enum SyncConnectionState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncStatus {
     pub state: SyncConnectionState,
-    pub google_authenticated: bool,
+    pub authenticated: bool,
     #[serde(default)]
     pub sync_profile_id: Option<String>,
     #[serde(default)]
     pub profile_name: Option<String>,
     #[serde(default)]
-    pub google_account_email: Option<String>,
+    pub account_email: Option<String>,
     #[serde(default)]
     pub last_sync_at: Option<String>,
     #[serde(default)]
@@ -742,8 +745,8 @@ pub fn wipe_local_data(app_dir: &Path) -> Result<(), String> {
 
 pub fn get_sync_status(
     app_dir: &Path,
-    google_authenticated: bool,
-    google_account_email: Option<String>,
+    authenticated: bool,
+    account_email: Option<String>,
 ) -> Result<SyncStatus, String> {
     let (config, conflict_count) = {
         let _state_guard = lock_sync_state_files();
@@ -761,10 +764,10 @@ pub fn get_sync_status(
             } else {
                 map_lifecycle_status(config.last_sync_status)
             },
-            google_authenticated,
+            authenticated,
             sync_profile_id: Some(config.sync_profile_id),
             profile_name: Some(config.profile_name),
-            google_account_email: config.google_account_email.or(google_account_email),
+            account_email: config.account_email.or(account_email),
             last_sync_at: config.last_sync_at,
             device_name: Some(config.device_name),
             conflict_count,
@@ -774,10 +777,10 @@ pub fn get_sync_status(
 
     Ok(SyncStatus {
         state: SyncConnectionState::Disconnected,
-        google_authenticated,
+        authenticated,
         sync_profile_id: None,
         profile_name: None,
-        google_account_email,
+        account_email,
         last_sync_at: None,
         device_name: None,
         conflict_count,
@@ -875,7 +878,8 @@ mod tests {
             config: SyncConfig {
                 sync_profile_id: "prof_1".to_string(),
                 profile_name: "Morg".to_string(),
-                google_account_email: None,
+                account_email: None,
+                account_uid: None,
                 remote_manifest_name: "manifest".to_string(),
                 last_confirmed_snapshot_id: Some("snap_pending_race".to_string()),
                 last_sync_at: None,
@@ -996,7 +1000,8 @@ mod tests {
         let mut config = SyncConfig {
             sync_profile_id: "prof_1".to_string(),
             profile_name: "First".to_string(),
-            google_account_email: None,
+            account_email: None,
+            account_uid: None,
             remote_manifest_name: "manifest".to_string(),
             last_confirmed_snapshot_id: None,
             last_sync_at: None,
@@ -1171,7 +1176,8 @@ mod tests {
         let stale_config = SyncConfig {
             sync_profile_id: "prof_stale".to_string(),
             profile_name: "Stale".to_string(),
-            google_account_email: None,
+            account_email: None,
+            account_uid: None,
             remote_manifest_name: "stale-manifest".to_string(),
             last_confirmed_snapshot_id: None,
             last_sync_at: None,
@@ -1190,7 +1196,8 @@ mod tests {
             config: SyncConfig {
                 sync_profile_id: "prof_1".to_string(),
                 profile_name: "Morg".to_string(),
-                google_account_email: None,
+                account_email: None,
+                account_uid: None,
                 remote_manifest_name: "manifest".to_string(),
                 last_confirmed_snapshot_id: Some("snap_pending_generation".to_string()),
                 last_sync_at: Some("2026-07-21T00:00:00Z".to_string()),

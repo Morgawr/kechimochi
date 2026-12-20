@@ -13,7 +13,7 @@ pub mod read_performance;
 pub mod remote_fetch;
 pub mod sync_auth;
 pub mod sync_cover_blobs;
-pub mod sync_drive;
+pub mod sync_firebase;
 pub mod sync_merge;
 pub mod sync_orchestrator;
 pub mod sync_remote;
@@ -30,8 +30,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
-#[cfg(not(target_os = "android"))]
-use tauri_plugin_opener::OpenerExt;
 
 use models::{
     ActivityLog, ActivitySummary, DailyHeatmap, DashboardHeatmapYearRequest,
@@ -62,8 +60,6 @@ const CREATE_SYNC_PROFILE_TIMEOUT_SECS: u64 = 900;
 const RECOVERY_SYNC_TIMEOUT_SECS: u64 = 900;
 const SYNC_PROGRESS_EVENT: &str = "sync-progress";
 const LOCAL_COVER_SOURCE_BYTES: usize = 32 * 1024 * 1024;
-#[cfg(not(target_os = "android"))]
-const SYNC_TEST_AUTO_OPEN_ENV: &str = "KECHIMOCHI_SYNC_TEST_AUTO_OPEN";
 const SKIP_LEGACY_LOCAL_PROFILE_MIGRATION_ENV: &str =
     "KECHIMOCHI_E2E_SKIP_LEGACY_LOCAL_PROFILE_MIGRATION";
 const DISABLE_WINDOW_MANAGEMENT_ENV: &str = "KECHIMOCHI_DISABLE_WINDOW_MANAGEMENT";
@@ -92,8 +88,6 @@ fn clamp_size_to_work_area(
 
 type SyncTokenStore = Box<dyn sync_auth::SecureTokenStore>;
 type SyncDbConn = Arc<Mutex<Connection>>;
-
-pub struct GoogleAuthMobileState(pub Option<tauri::plugin::PluginHandle<tauri::Wry>>);
 
 const LOCAL_HTTP_API_CONFIG_FILE: &str = "local_http_api.json";
 const LOCAL_HTTP_API_CONFIG_MAX_BYTES: usize = 64 * 1024;
@@ -173,29 +167,6 @@ impl LocalHttpApiState {
     }
 }
 
-#[cfg(target_os = "android")]
-#[derive(Debug, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct AndroidGoogleAuthRequest {
-    allow_interaction: bool,
-}
-
-#[cfg(target_os = "android")]
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AndroidGoogleClearTokenRequest {
-    access_token: String,
-}
-
-#[cfg(target_os = "android")]
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AndroidGoogleAuthResponse {
-    access_token: Option<String>,
-    #[serde(default)]
-    requires_interaction: bool,
-}
-
 fn with_conn<T, F>(state: &State<DbState>, operation: F) -> Result<T, String>
 where
     F: FnOnce(&Connection) -> Result<T, String>,
@@ -252,12 +223,8 @@ where
     operation(&mut conn)
 }
 
-fn google_oauth_config(
-    app_handle: &tauri::AppHandle,
-) -> Result<sync_auth::GoogleOAuthClientConfig, String> {
-    sync_auth::GoogleOAuthClientConfig::from_plugin_or_env(
-        app_handle.config().plugins.0.get("kechimochiSync"),
-    )
+fn firebase_config() -> Result<sync_auth::FirebaseConfig, String> {
+    sync_auth::FirebaseConfig::from_env()
 }
 
 fn sync_token_store() -> Box<dyn sync_auth::SecureTokenStore> {
@@ -568,52 +535,38 @@ fn sync_command_setup(
 ) -> Result<
     (
         std::path::PathBuf,
-        sync_auth::GoogleOAuthClientConfig,
+        sync_auth::FirebaseConfig,
         SyncTokenStore,
     ),
     String,
 > {
-    Ok((
-        db::get_data_dir(app_handle),
-        google_oauth_config(app_handle)?,
-        sync_token_store(),
-    ))
+    let app_dir = db::get_data_dir(app_handle);
+    let token_store = sync_token_store();
+    ensure_session_matches_linked_account(&app_dir, token_store.as_ref())?;
+    Ok((app_dir, firebase_config()?, token_store))
 }
 
-#[cfg(target_os = "android")]
-async fn ensure_android_google_drive_access_token(
-    app_handle: &tauri::AppHandle,
+/// A device's cloud profile belongs to the account that linked it. Refuse to
+/// sync it with a different signed-in account instead of mixing two users'
+/// data; signing out clears the link.
+fn ensure_session_matches_linked_account(
+    app_dir: &std::path::Path,
     token_store: &dyn sync_auth::SecureTokenStore,
-    allow_interaction: bool,
 ) -> Result<(), String> {
-    let google_auth_mobile = app_handle.state::<GoogleAuthMobileState>();
-    let plugin = google_auth_mobile
-        .0
-        .as_ref()
-        .ok_or_else(|| "Google Drive sign-in is unavailable on this Android build.".to_string())?;
-    let response: AndroidGoogleAuthResponse = plugin
-        .run_mobile_plugin(
-            "authorizeGoogleDrive",
-            AndroidGoogleAuthRequest { allow_interaction },
-        )
-        .map_err(|e| e.to_string())?;
-    if response.requires_interaction && !allow_interaction {
+    let Some(config) = sync_state::load_sync_config(app_dir)? else {
         return Ok(());
+    };
+    let Some(linked_uid) = config.account_uid else {
+        return Ok(());
+    };
+    match sync_auth::load_account_uid(token_store)? {
+        Some(uid) if uid == linked_uid => Ok(()),
+        Some(_) => Err(
+            "This device's cloud profile belongs to a different Kechimochi account. Sign out and sign in with that account, or disconnect sync first."
+                .to_string(),
+        ),
+        None => Err("Sign in to your Kechimochi account to use cloud sync.".to_string()),
     }
-    let access_token = response
-        .access_token
-        .filter(|token| !token.trim().is_empty())
-        .ok_or_else(|| "Google Drive authorization did not return an access token.".to_string())?;
-    sync_auth::persist_google_drive_android_access_token(token_store, &access_token).await
-}
-
-#[cfg(not(target_os = "android"))]
-async fn ensure_android_google_drive_access_token(
-    _app_handle: &tauri::AppHandle,
-    _token_store: &dyn sync_auth::SecureTokenStore,
-    _allow_interaction: bool,
-) -> Result<(), String> {
-    Ok(())
 }
 
 fn sync_progress_reporter(
@@ -626,31 +579,6 @@ fn sync_progress_reporter(
         }
         let _ = app_handle.emit(SYNC_PROGRESS_EVENT, update);
     }
-}
-
-#[cfg(not(target_os = "android"))]
-fn should_auto_open_sync_auth() -> bool {
-    matches!(
-        std::env::var(SYNC_TEST_AUTO_OPEN_ENV).ok().as_deref(),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
-}
-
-#[cfg(not(target_os = "android"))]
-async fn auto_open_sync_auth_url(auth_url: &str) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    client
-        .get(auth_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    Ok(())
 }
 
 async fn with_sync_command_timeout<T, F>(
@@ -705,11 +633,10 @@ async fn with_sync_command<T, F, Fut>(
     operation: F,
 ) -> Result<T, String>
 where
-    F: FnOnce(std::path::PathBuf, sync_auth::GoogleOAuthClientConfig, SyncTokenStore) -> Fut,
+    F: FnOnce(std::path::PathBuf, sync_auth::FirebaseConfig, SyncTokenStore) -> Fut,
     Fut: Future<Output = Result<T, String>>,
 {
     let (app_dir, config, token_store) = sync_command_setup(app_handle)?;
-    ensure_android_google_drive_access_token(app_handle, token_store.as_ref(), true).await?;
     with_sync_command_timeout(
         operation_name,
         timeout_secs,
@@ -728,12 +655,7 @@ async fn with_sync_db_command<T, F, Fut>(
     operation: F,
 ) -> Result<T, String>
 where
-    F: FnOnce(
-        std::path::PathBuf,
-        SyncDbConn,
-        sync_auth::GoogleOAuthClientConfig,
-        SyncTokenStore,
-    ) -> Fut,
+    F: FnOnce(std::path::PathBuf, SyncDbConn, sync_auth::FirebaseConfig, SyncTokenStore) -> Fut,
     Fut: Future<Output = Result<T, String>>,
 {
     let conn = state.conn.clone();
@@ -1286,26 +1208,21 @@ fn delete_profile_picture(
     })
 }
 #[tauri::command]
-async fn get_sync_status(app_handle: tauri::AppHandle) -> Result<sync_state::SyncStatus, String> {
+fn get_sync_status(app_handle: tauri::AppHandle) -> Result<sync_state::SyncStatus, String> {
     let app_dir = db::get_data_dir(&app_handle);
     let token_store = sync_token_store();
-    #[cfg(target_os = "android")]
-    sync_auth::restore_google_drive_auth_if_missing(&app_dir, token_store.as_ref(), || {
-        ensure_android_google_drive_access_token(&app_handle, token_store.as_ref(), false)
-    })
-    .await?;
-    let google_authenticated = match sync_auth::has_google_drive_tokens(token_store.as_ref()) {
-        Ok(authenticated) => authenticated,
+    let session = match token_store.load_session() {
+        Ok(session) => session,
         Err(err) => {
             if sync_state::load_sync_config(&app_dir)?.is_some() {
                 return Err(err);
             }
-            false
+            None
         }
     };
-    let google_account_email =
-        sync_auth::load_google_account_email(token_store.as_ref()).unwrap_or_default();
-    sync_state::get_sync_status(&app_dir, google_authenticated, google_account_email)
+    let authenticated = session.is_some();
+    let account_email = session.map(|session| session.email);
+    sync_state::get_sync_status(&app_dir, authenticated, account_email)
 }
 
 #[tauri::command]
@@ -1316,46 +1233,70 @@ fn clear_sync_backups(app_handle: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn connect_google_drive(
+fn auth_get_session(
     app_handle: tauri::AppHandle,
-    _state: State<'_, DbState>,
-) -> Result<sync_auth::GoogleDriveAuthSession, String> {
+) -> Result<Option<sync_auth::AuthSession>, String> {
+    let app_dir = db::get_data_dir(&app_handle);
+    sync_auth::build_auth_session(&app_dir, sync_token_store().as_ref())
+}
+
+#[tauri::command]
+async fn auth_sign_up(
+    app_handle: tauri::AppHandle,
+    email: String,
+    password: String,
+) -> Result<sync_auth::AuthSession, String> {
     let app_dir = db::get_data_dir(&app_handle);
     let token_store = sync_token_store();
+    ensure_device_not_linked_to_an_account(&app_dir)?;
+    sync_auth::sign_up(&firebase_config()?, token_store.as_ref(), &email, &password).await?;
+    sync_auth::build_auth_session(&app_dir, token_store.as_ref())?
+        .ok_or_else(|| "Sign-up did not produce a session.".to_string())
+}
 
-    #[cfg(target_os = "android")]
-    {
-        ensure_android_google_drive_access_token(&app_handle, token_store.as_ref(), true).await?;
-        return sync_auth::build_google_drive_auth_session(&app_dir, token_store.as_ref());
+#[tauri::command]
+async fn auth_sign_in(
+    app_handle: tauri::AppHandle,
+    email: String,
+    password: String,
+) -> Result<sync_auth::AuthSession, String> {
+    let app_dir = db::get_data_dir(&app_handle);
+    let token_store = sync_token_store();
+    let session =
+        sync_auth::sign_in(&firebase_config()?, token_store.as_ref(), &email, &password).await?;
+    if let Some(config) = sync_state::load_sync_config(&app_dir)? {
+        if config
+            .account_uid
+            .as_deref()
+            .is_some_and(|uid| uid != session.uid)
+        {
+            sync_auth::sign_out(&app_dir, token_store.as_ref())?;
+            return Err(
+                "This device's cloud profile belongs to a different Kechimochi account. Disconnect sync on this device before signing in with another account."
+                    .to_string(),
+            );
+        }
     }
+    sync_auth::build_auth_session(&app_dir, token_store.as_ref())?
+        .ok_or_else(|| "Sign-in did not produce a session.".to_string())
+}
 
-    #[cfg(not(target_os = "android"))]
-    {
-        let config = google_oauth_config(&app_handle)?;
-
-        return sync_auth::connect_google_drive_with_browser(
-            &app_dir,
-            &config,
-            token_store.as_ref(),
-            {
-                let app_handle = app_handle.clone();
-                move |auth_url| {
-                    let auth_url = auth_url.to_string();
-                    Box::pin(async move {
-                        if should_auto_open_sync_auth() {
-                            auto_open_sync_auth_url(&auth_url).await
-                        } else {
-                            app_handle
-                                .opener()
-                                .open_url(&auth_url, None::<&str>)
-                                .map_err(|e| e.to_string())
-                        }
-                    })
-                }
-            },
-        )
-        .await;
+/// Creating a new account while this device is linked to another account's
+/// profile would orphan that link; ask the user to disconnect first.
+fn ensure_device_not_linked_to_an_account(app_dir: &std::path::Path) -> Result<(), String> {
+    let linked = sync_state::load_sync_config(app_dir)?.and_then(|config| config.account_uid);
+    if linked.is_some() {
+        return Err(
+            "This device is linked to a cloud profile. Disconnect sync on this device before creating a new account."
+                .to_string(),
+        );
     }
+    Ok(())
+}
+
+#[tauri::command]
+async fn auth_send_password_reset(email: String) -> Result<(), String> {
+    sync_auth::send_password_reset(&firebase_config()?, &email).await
 }
 
 #[tauri::command]
@@ -1468,7 +1409,7 @@ async fn run_sync(
     with_sync_db_command(
         &app_handle,
         &state,
-        "Syncing with Google Drive",
+        "Syncing with the cloud",
         SYNC_COMMAND_TIMEOUT_SECS,
         Some(activity_rx),
         move |app_dir, conn, config, token_store| async move {
@@ -1495,7 +1436,7 @@ async fn replace_local_from_remote(
     with_sync_db_command(
         &app_handle,
         &state,
-        "Replacing local data from Google Drive",
+        "Replacing local data from the cloud",
         RECOVERY_SYNC_TIMEOUT_SECS,
         Some(activity_rx),
         move |app_dir, conn, config, token_store| async move {
@@ -1522,7 +1463,7 @@ async fn force_publish_local_as_remote(
     with_sync_db_command(
         &app_handle,
         &state,
-        "Force publishing local data to Google Drive",
+        "Force publishing local data to the cloud",
         RECOVERY_SYNC_TIMEOUT_SECS,
         Some(activity_rx),
         move |app_dir, conn, config, token_store| async move {
@@ -1577,22 +1518,28 @@ async fn resolve_sync_conflict(
     .await
 }
 
+/// Signs out and unlinks this device from its cloud profile. Local data stays.
 #[tauri::command]
-fn disconnect_google_drive(app_handle: tauri::AppHandle) -> Result<(), String> {
+fn auth_sign_out(app_handle: tauri::AppHandle) -> Result<(), String> {
     let app_dir = db::get_data_dir(&app_handle);
-    let _sync_guard = sync_state::acquire_sync_lock(&app_dir)?;
+    sync_auth::sign_out(&app_dir, sync_token_store().as_ref())
+}
+
+/// Permanently deletes the signed-in account and all of its cloud data, after
+/// re-checking the password. Local data on this device is kept.
+#[tauri::command]
+async fn auth_delete_account(app_handle: tauri::AppHandle, password: String) -> Result<(), String> {
+    let app_dir = db::get_data_dir(&app_handle);
+    let config = firebase_config()?;
     let token_store = sync_token_store();
-    #[cfg(target_os = "android")]
-    if let Some(access_token) = sync_auth::load_google_access_token(token_store.as_ref())? {
-        let google_auth_mobile = app_handle.state::<GoogleAuthMobileState>();
-        if let Some(plugin) = google_auth_mobile.0.as_ref() {
-            let _ = plugin.run_mobile_plugin::<()>(
-                "clearToken",
-                AndroidGoogleClearTokenRequest { access_token },
-            );
-        }
-    }
-    sync_auth::disconnect_google_drive_data_locked(&app_dir, token_store.as_ref())
+    sync_auth::reauthenticate(&config, token_store.as_ref(), &password).await?;
+    let client = sync_firebase::FirebaseSyncClient::new(config.clone())?;
+    client
+        .delete_all_account_data(token_store.as_ref())
+        .await
+        .map_err(|e| format!("Could not delete your cloud data: {e}"))?;
+    sync_auth::delete_account(&config, token_store.as_ref(), &password).await?;
+    sync_auth::sign_out(&app_dir, token_store.as_ref())
 }
 
 #[tauri::command]
@@ -1748,7 +1695,6 @@ pub fn run() {
     set_app_user_model_id(context.config().identifier.as_str());
 
     let mut builder = tauri::Builder::default()
-        .plugin(init_google_auth_mobile_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init());
@@ -1937,7 +1883,12 @@ pub fn run() {
             upload_profile_picture,
             delete_profile_picture,
             get_sync_status,
-            connect_google_drive,
+            auth_get_session,
+            auth_sign_up,
+            auth_sign_in,
+            auth_send_password_reset,
+            auth_sign_out,
+            auth_delete_account,
             list_remote_sync_profiles,
             create_remote_sync_profile,
             preview_attach_remote_sync_profile,
@@ -1947,7 +1898,6 @@ pub fn run() {
             force_publish_local_as_remote,
             get_sync_conflicts,
             resolve_sync_conflict,
-            disconnect_google_drive,
             clear_sync_backups,
             get_startup_error,
             get_database_recovery_plan,
@@ -1961,23 +1911,6 @@ pub fn run() {
         ])
         .run(context)
         .expect("error while running tauri application");
-}
-
-fn init_google_auth_mobile_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri::plugin::Builder::new("googleAuth")
-        .setup(|app, _api| {
-            #[cfg(target_os = "android")]
-            let plugin = Some(
-                _api.register_android_plugin("com.morg.kechimochi", "GoogleAuthPlugin")
-                    .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?,
-            );
-            #[cfg(not(target_os = "android"))]
-            let plugin = None;
-
-            app.manage(GoogleAuthMobileState(plugin));
-            Ok(())
-        })
-        .build()
 }
 
 #[cfg(test)]

@@ -2,11 +2,23 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const DESKTOP_CLIENT_ID_ENV: &str = "KECHIMOCHI_GOOGLE_CLIENT_ID";
-const DESKTOP_CLIENT_SECRET_ENV: &str = "KECHIMOCHI_GOOGLE_CLIENT_SECRET";
-const ANDROID_CLIENT_ID_ENV: &str = "KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID";
-const BUNDLED_CLIENT_ID_ENV: &str = "KECHIMOCHI_BUNDLED_GOOGLE_CLIENT_ID";
-const BUNDLED_CLIENT_SECRET_ENV: &str = "KECHIMOCHI_BUNDLED_GOOGLE_CLIENT_SECRET";
+/// Firebase project settings, read from the environment or a gitignored
+/// `.env.local` and compiled in. They identify the project; they are not
+/// secrets (Firebase security rules protect the data).
+const FIREBASE_ENV_KEYS: [(&str, &str); 3] = [
+    (
+        "KECHIMOCHI_FIREBASE_API_KEY",
+        "KECHIMOCHI_BUNDLED_FIREBASE_API_KEY",
+    ),
+    (
+        "KECHIMOCHI_FIREBASE_PROJECT_ID",
+        "KECHIMOCHI_BUNDLED_FIREBASE_PROJECT_ID",
+    ),
+    (
+        "KECHIMOCHI_FIREBASE_STORAGE_BUCKET",
+        "KECHIMOCHI_BUNDLED_FIREBASE_STORAGE_BUCKET",
+    ),
+];
 
 fn main() {
     let manifest_dir =
@@ -20,33 +32,13 @@ fn main() {
         manifest_dir.join(".env.local"),
     ];
 
-    for key in [
-        DESKTOP_CLIENT_ID_ENV,
-        DESKTOP_CLIENT_SECRET_ENV,
-        ANDROID_CLIENT_ID_ENV,
-    ] {
-        println!("cargo:rerun-if-env-changed={key}");
-    }
     for path in &local_env_paths {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-
-    let source_client_id_env = if env::var("CARGO_CFG_TARGET_OS").ok().as_deref() == Some("android")
-    {
-        ANDROID_CLIENT_ID_ENV
-    } else {
-        DESKTOP_CLIENT_ID_ENV
-    };
-
-    for (source_key, bundled_key) in [(source_client_id_env, BUNDLED_CLIENT_ID_ENV)] {
+    for (source_key, bundled_key) in FIREBASE_ENV_KEYS {
+        println!("cargo:rerun-if-env-changed={source_key}");
         if let Some(value) = resolve_env_value(&local_env_paths, source_key) {
             println!("cargo:rustc-env={bundled_key}={value}");
-        }
-    }
-
-    if source_client_id_env != ANDROID_CLIENT_ID_ENV {
-        if let Some(value) = resolve_env_value(&local_env_paths, DESKTOP_CLIENT_SECRET_ENV) {
-            println!("cargo:rustc-env={BUNDLED_CLIENT_SECRET_ENV}={value}");
         }
     }
 

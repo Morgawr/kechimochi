@@ -14,11 +14,11 @@ use tokio::io::AsyncReadExt;
 
 use crate::backup;
 use crate::db;
-use crate::sync_auth::{self, GoogleOAuthClientConfig, SecureTokenStore};
-use crate::sync_drive::{self, GoogleDriveClient};
+use crate::sync_auth::{self, FirebaseConfig, SecureTokenStore};
+use crate::sync_firebase::FirebaseSyncClient;
 use crate::sync_merge::{self, MergeSide, SyncConflict};
 use crate::sync_remote::{
-    RemoteManifestFile, RemoteSyncManifest, RemoteSyncStore, MAX_SYNC_COVER_BLOB_BYTES,
+    self, RemoteManifestFile, RemoteSyncManifest, RemoteSyncStore, MAX_SYNC_COVER_BLOB_BYTES,
 };
 use crate::sync_snapshot::{
     self, SnapshotBuildOptions, SnapshotMediaAggregate, SnapshotTombstone, SyncSnapshot,
@@ -190,24 +190,24 @@ fn report_progress(
 }
 
 pub async fn list_remote_sync_profiles(
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
 ) -> Result<Vec<RemoteSyncProfileSummary>, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     list_remote_sync_profiles_with_client(&client, token_store).await
 }
 
 pub async fn create_remote_sync_profile(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     device_name_override: Option<String>,
 ) -> Result<SyncActionResult, String> {
     create_remote_sync_profile_with_progress(
         app_dir,
         conn,
-        auth_config,
+        firebase_config,
         token_store,
         device_name_override,
         None,
@@ -218,12 +218,12 @@ pub async fn create_remote_sync_profile(
 pub async fn create_remote_sync_profile_with_progress(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     device_name_override: Option<String>,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     create_remote_sync_profile_with_client(
         app_dir,
         conn,
@@ -238,7 +238,7 @@ pub async fn create_remote_sync_profile_with_progress(
 pub async fn attach_remote_sync_profile(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
     device_name_override: Option<String>,
@@ -246,7 +246,7 @@ pub async fn attach_remote_sync_profile(
     attach_remote_sync_profile_with_progress(
         app_dir,
         conn,
-        auth_config,
+        firebase_config,
         token_store,
         profile_id,
         device_name_override,
@@ -258,13 +258,13 @@ pub async fn attach_remote_sync_profile(
 pub async fn attach_remote_sync_profile_with_progress(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
     device_name_override: Option<String>,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     attach_remote_sync_profile_with_client(
         app_dir,
         conn,
@@ -280,11 +280,11 @@ pub async fn attach_remote_sync_profile_with_progress(
 pub async fn preview_attach_remote_sync_profile(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
 ) -> Result<AttachPreviewResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     preview_attach_remote_sync_profile_with_client(app_dir, conn, &client, token_store, profile_id)
         .await
 }
@@ -292,60 +292,61 @@ pub async fn preview_attach_remote_sync_profile(
 pub async fn run_sync(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
 ) -> Result<SyncActionResult, String> {
-    run_sync_with_progress(app_dir, conn, auth_config, token_store, None).await
+    run_sync_with_progress(app_dir, conn, firebase_config, token_store, None).await
 }
 
 pub async fn run_sync_with_progress(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     run_sync_with_client(app_dir, conn, &client, token_store, progress).await
 }
 
 pub async fn replace_local_from_remote(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
 ) -> Result<SyncActionResult, String> {
-    replace_local_from_remote_with_progress(app_dir, conn, auth_config, token_store, None).await
+    replace_local_from_remote_with_progress(app_dir, conn, firebase_config, token_store, None).await
 }
 
 pub async fn replace_local_from_remote_with_progress(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     replace_local_from_remote_with_client(app_dir, conn, &client, token_store, progress).await
 }
 
 pub async fn force_publish_local_as_remote(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
 ) -> Result<SyncActionResult, String> {
-    force_publish_local_as_remote_with_progress(app_dir, conn, auth_config, token_store, None).await
+    force_publish_local_as_remote_with_progress(app_dir, conn, firebase_config, token_store, None)
+        .await
 }
 
 pub async fn force_publish_local_as_remote_with_progress(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     force_publish_local_as_remote_with_client(app_dir, conn, &client, token_store, progress).await
 }
 
@@ -389,13 +390,13 @@ pub fn get_sync_conflicts(app_dir: &Path) -> Result<Vec<SyncConflictView>, Strin
 pub async fn resolve_sync_conflict(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    auth_config: &GoogleOAuthClientConfig,
+    firebase_config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
     conflict_index: usize,
     conflict_token: String,
     resolution: SyncConflictResolution,
 ) -> Result<SyncActionResult, String> {
-    let client = GoogleDriveClient::new(auth_config.clone())?;
+    let client = FirebaseSyncClient::new(firebase_config.clone())?;
     resolve_sync_conflict_with_client(
         app_dir,
         conn,
@@ -440,7 +441,7 @@ async fn create_remote_sync_profile_with_client<S: RemoteSyncStore>(
         return Err("Sync is already configured for this profile".to_string());
     }
 
-    let google_account_email = sync_auth::load_google_account_email(token_store)?;
+    let account_email = sync_auth::load_account_email(token_store)?;
     let profile_id = generate_prefixed_id("prof");
     let built_snapshot = build_local_snapshot_with_progress(
         app_dir,
@@ -518,8 +519,9 @@ async fn create_remote_sync_profile_with_client<S: RemoteSyncStore>(
     let mut config = SyncConfig {
         sync_profile_id: profile_id.clone(),
         profile_name: built_snapshot.snapshot.profile.profile_name.clone(),
-        google_account_email,
-        remote_manifest_name: sync_drive::manifest_file_name(&profile_id),
+        account_email,
+        account_uid: sync_auth::load_account_uid(token_store)?,
+        remote_manifest_name: sync_remote::manifest_file_name(&profile_id),
         last_confirmed_snapshot_id: Some(built_snapshot.snapshot.snapshot_id.clone()),
         last_sync_at: Some(built_snapshot.created_at.clone()),
         last_sync_status: SyncLifecycleStatus::Clean,
@@ -587,7 +589,7 @@ async fn attach_remote_sync_profile_with_client<S: RemoteSyncStore>(
     }
 
     let safety_backup_path = create_local_safety_backup(app_dir, conn)?;
-    let google_account_email = sync_auth::load_google_account_email(token_store)?;
+    let account_email = sync_auth::load_account_email(token_store)?;
     report_progress(
         SyncProgressOperation::AttachRemoteSyncProfile,
         progress,
@@ -641,8 +643,9 @@ async fn attach_remote_sync_profile_with_client<S: RemoteSyncStore>(
     let next_config = SyncConfig {
         sync_profile_id: profile_id.to_string(),
         profile_name: merge_outcome.merged_snapshot.profile.profile_name.clone(),
-        google_account_email,
-        remote_manifest_name: sync_drive::manifest_file_name(profile_id),
+        account_email,
+        account_uid: sync_auth::load_account_uid(token_store)?,
+        remote_manifest_name: sync_remote::manifest_file_name(profile_id),
         last_confirmed_snapshot_id: Some(remote_snapshot.snapshot_id.clone()),
         last_sync_at: Some(local_snapshot.created_at.clone()),
         last_sync_status: if merge_outcome.conflicts.is_empty() {
@@ -1213,11 +1216,11 @@ async fn replace_local_from_remote_inner<S: RemoteSyncStore>(
             "Cloud snapshot downloaded.".to_string(),
         );
 
-        let google_account_email = sync_auth::load_google_account_email(token_store)?;
+        let account_email = sync_auth::load_account_email(token_store)?;
         let recovered_at = Utc::now().to_rfc3339();
         let mut replacement_config = config.clone();
         replacement_config.profile_name = remote_snapshot.profile.profile_name.clone();
-        replacement_config.google_account_email = google_account_email;
+        replacement_config.account_email = account_email;
         replacement_config.last_confirmed_snapshot_id = Some(remote_snapshot.snapshot_id.clone());
         replacement_config.last_sync_at = Some(recovered_at.clone());
         replacement_config.last_sync_status = SyncLifecycleStatus::Clean;
@@ -2407,7 +2410,7 @@ async fn recover_pending_snapshot_apply<S: RemoteSyncStore>(
         } => {
             let target = pending.merged_snapshot.clone();
             let expected_committed_generation =
-                sync_drive::next_remote_generation(current_remote_generation)?;
+                sync_remote::next_remote_generation(current_remote_generation)?;
             if let Some(remote) =
                 load_remote_manifest_optional(client, token_store, &pending.config.sync_profile_id)
                     .await?
@@ -2419,14 +2422,14 @@ async fn recover_pending_snapshot_apply<S: RemoteSyncStore>(
                     // response (or crashed before local finalization). Do not
                     // write a second generation; finish the local commit only.
                     let device_id = sync_state::get_or_create_device_id(app_dir)?;
-                    let google_account_email = sync_auth::load_google_account_email(token_store)?;
+                    let account_email = sync_auth::load_account_email(token_store)?;
                     finalize_published_snapshot(
                         app_dir,
                         conn,
                         &target,
                         &synced_at,
                         &device_id,
-                        google_account_email,
+                        account_email,
                     )?;
                     let result = build_action_result(
                         app_dir,
@@ -2577,7 +2580,7 @@ async fn recover_replace_local_from_remote<S: RemoteSyncStore>(
     pending.conflicts.clear();
     pending.conflict_tokens.clear();
     pending.config.profile_name = pending.merged_snapshot.profile.profile_name.clone();
-    pending.config.google_account_email = sync_auth::load_google_account_email(token_store)?;
+    pending.config.account_email = sync_auth::load_account_email(token_store)?;
     pending.config.last_confirmed_snapshot_id = Some(remote_target.snapshot_id.clone());
     pending.config.last_sync_at = Some(recovered_at.to_string());
     {
@@ -2623,7 +2626,7 @@ fn finalize_published_snapshot(
     snapshot: &SyncSnapshot,
     synced_at: &str,
     device_id: &str,
-    google_account_email: Option<String>,
+    account_email: Option<String>,
 ) -> Result<(), String> {
     // A database edit may land while network upload is in flight. Rebuild and
     // compare while holding the same mutex used by every local writer, and
@@ -2649,7 +2652,7 @@ fn finalize_published_snapshot(
         let mut finalized_config = sync_state::load_sync_config(app_dir)?
             .ok_or_else(|| "Sync is not configured for this profile".to_string())?;
         finalized_config.profile_name = snapshot.profile.profile_name.clone();
-        finalized_config.google_account_email = google_account_email;
+        finalized_config.account_email = account_email;
         finalized_config.last_confirmed_snapshot_id = Some(snapshot.snapshot_id.clone());
         finalized_config.last_sync_at = Some(synced_at.to_string());
         finalized_config.last_sync_status = if snapshots_logically_equal(&live, snapshot) {
@@ -2709,14 +2712,14 @@ async fn publish_snapshot_with_client<S: RemoteSyncStore>(
         1,
         "Merged snapshot uploaded.".to_string(),
     );
-    let google_account_email = sync_auth::load_google_account_email(token_store)?;
+    let account_email = sync_auth::load_account_email(token_store)?;
     let device_id = sync_state::get_or_create_device_id(app_dir)?;
     let next_manifest = RemoteSyncManifest::new(
         &snapshot.profile.profile_id,
         &snapshot.profile.profile_name,
         &snapshot.snapshot_id,
         &uploaded_snapshot.snapshot_sha256,
-        sync_drive::next_remote_generation(current_remote_generation)?,
+        sync_remote::next_remote_generation(current_remote_generation)?,
         synced_at,
         &device_id,
     );
@@ -2754,7 +2757,7 @@ async fn publish_snapshot_with_client<S: RemoteSyncStore>(
         snapshot,
         synced_at,
         &device_id,
-        google_account_email,
+        account_email,
     )?;
     report_progress(
         operation,
@@ -2786,10 +2789,10 @@ async fn load_remote_manifest<S: RemoteSyncStore>(
         .ok_or_else(|| {
             format!(
                 "Remote manifest '{}' is missing",
-                sync_drive::manifest_file_name(profile_id)
+                sync_remote::manifest_file_name(profile_id)
             )
         })?;
-    sync_drive::validate_remote_manifest_compatibility(&remote_manifest.manifest)?;
+    sync_remote::validate_remote_manifest_compatibility(&remote_manifest.manifest)?;
     Ok(remote_manifest)
 }
 
@@ -2801,7 +2804,7 @@ async fn load_remote_manifest_optional<S: RemoteSyncStore>(
     let Some(remote_manifest) = client.read_manifest(token_store, profile_id).await? else {
         return Ok(None);
     };
-    sync_drive::validate_remote_manifest_compatibility(&remote_manifest.manifest)?;
+    sync_remote::validate_remote_manifest_compatibility(&remote_manifest.manifest)?;
     Ok(Some(remote_manifest))
 }
 
@@ -2819,7 +2822,7 @@ async fn download_remote_snapshot<S: RemoteSyncStore>(
         )
         .await?;
     normalize_snapshot_media_variants(&mut remote_snapshot);
-    sync_drive::validate_remote_snapshot_compatibility(&remote_snapshot)?;
+    sync_remote::validate_remote_snapshot_compatibility(&remote_snapshot)?;
     if remote_snapshot.profile.profile_id != remote_manifest.manifest.profile_id {
         return Err(format!(
             "Remote snapshot profile '{}' does not match manifest profile '{}'",
@@ -3251,8 +3254,8 @@ fn build_action_result(
     lost_race: bool,
     remote_changed: bool,
 ) -> Result<SyncActionResult, String> {
-    let google_account_email = sync_auth::load_google_account_email(token_store)?;
-    let sync_status = sync_state::get_sync_status(app_dir, true, google_account_email)?;
+    let account_email = sync_auth::load_account_email(token_store)?;
+    let sync_status = sync_state::get_sync_status(app_dir, true, account_email)?;
     Ok(SyncActionResult {
         sync_status,
         safety_backup_path,
@@ -4174,186 +4177,66 @@ fn compute_sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync_drive::DriveTransport;
     use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba};
-    use reqwest::Method;
     use tempfile::TempDir;
-    use url::Url;
 
     use crate::models::{Media, Milestone};
-    use crate::sync_auth::{StoredGoogleTokens, GOOGLE_DRIVE_APPDATA_SCOPE};
 
-    #[derive(Debug, Default, Clone)]
-    struct MemoryTokenStore {
-        tokens: Arc<Mutex<Option<StoredGoogleTokens>>>,
-    }
+    use crate::sync_auth::tests::MemoryTokenStore;
+    use crate::sync_remote::{ManifestWriteOutcome, RemoteObjectMetadata, UploadedSnapshot};
+    use std::future::Future;
 
-    impl SecureTokenStore for MemoryTokenStore {
-        fn load_tokens(&self) -> Result<Option<StoredGoogleTokens>, String> {
-            Ok(self.tokens.lock().unwrap().clone())
-        }
-
-        fn save_tokens(&self, tokens: &StoredGoogleTokens) -> Result<(), String> {
-            *self.tokens.lock().unwrap() = Some(tokens.clone());
-            Ok(())
-        }
-
-        fn clear_tokens(&self) -> Result<(), String> {
-            *self.tokens.lock().unwrap() = None;
-            Ok(())
-        }
-    }
-
+    /// A remote object held by [`MemoryRemoteStore`]. Names follow the layout
+    /// the engine used to see (manifest/snapshot/blob file names) so tests can
+    /// find and tamper with specific objects.
     #[derive(Debug, Clone)]
     struct StoredTestFile {
         id: String,
         name: String,
-        mime_type: String,
         modified_time: String,
-        parents: Vec<String>,
         bytes: Vec<u8>,
     }
 
     #[derive(Default)]
-    struct TestDriveState {
+    struct TestRemoteState {
         next_id: usize,
         next_timestamp: usize,
         files: BTreeMap<String, StoredTestFile>,
-        requests: Vec<(Method, String)>,
-        expected_access_token: String,
+        /// Operation names, in call order.
+        requests: Vec<String>,
         overwrite_manifest_after_write: Option<RemoteSyncManifest>,
         after_next_request: Option<Arc<dyn Fn() + Send + Sync>>,
     }
 
-    #[derive(Debug, Deserialize)]
-    struct TestUploadMetadata {
-        name: String,
-        #[serde(rename = "mimeType")]
-        mime_type: String,
-        #[serde(default)]
-        parents: Vec<String>,
-    }
-
-    enum MemoryDriveResponse {
-        Json(serde_json::Value),
-        Bytes(Vec<u8>),
-    }
-
+    /// In-memory [`RemoteSyncStore`] with the same compare-and-swap rules as
+    /// the Firebase backend, plus hooks to simulate concurrent devices.
     #[derive(Clone)]
-    struct MemoryDriveTransport {
-        state: Arc<Mutex<TestDriveState>>,
+    struct MemoryRemoteStore {
+        state: Arc<Mutex<TestRemoteState>>,
     }
 
-    impl DriveTransport for MemoryDriveTransport {
-        fn request_json<'a>(
-            &'a self,
-            method: Method,
-            url: &'a str,
-            access_token: &'a str,
-            content_type: Option<String>,
-            body: Option<Vec<u8>>,
-        ) -> sync_drive::TransportFuture<'a, serde_json::Value> {
-            let transport = self.clone();
-            let url = url.to_string();
-            let access_token = access_token.to_string();
-            Box::pin(async move {
-                match transport.handle_request(method, &url, &access_token, content_type, body)? {
-                    MemoryDriveResponse::Json(value) => Ok(value),
-                    MemoryDriveResponse::Bytes(_) => {
-                        Err("Expected JSON response but transport returned bytes".to_string())
-                    }
-                }
-            })
-        }
+    fn test_snapshot_file_name(profile_id: &str, snapshot_id: &str) -> String {
+        format!("kechimochi-snapshot-{profile_id}-{snapshot_id}.json.gz")
+    }
 
-        fn request_bytes<'a>(
-            &'a self,
-            method: Method,
-            url: &'a str,
-            access_token: &'a str,
-            content_type: Option<String>,
-            body: Option<Vec<u8>>,
-        ) -> sync_drive::TransportFuture<'a, Vec<u8>> {
-            let transport = self.clone();
-            let url = url.to_string();
-            let access_token = access_token.to_string();
-            Box::pin(async move {
-                match transport.handle_request(method, &url, &access_token, content_type, body)? {
-                    MemoryDriveResponse::Bytes(bytes) => Ok(bytes),
-                    MemoryDriveResponse::Json(_) => {
-                        Err("Expected byte response but transport returned JSON".to_string())
-                    }
-                }
-            })
-        }
+    fn test_blob_file_name(sha256: &str) -> String {
+        format!("kechimochi-blob-{sha256}")
+    }
 
-        fn request_json_with_headers<'a>(
-            &'a self,
-            method: Method,
-            url: &'a str,
-            access_token: &'a str,
-            content_type: Option<String>,
-            body: Option<Vec<u8>>,
-            headers: Vec<(String, String)>,
-        ) -> sync_drive::TransportFuture<'a, serde_json::Value> {
-            let transport = self.clone();
-            let url = url.to_string();
-            let access_token = access_token.to_string();
-            Box::pin(async move {
-                transport.check_if_match(&method, &url, &headers)?;
-                match transport.handle_request(method, &url, &access_token, content_type, body)? {
-                    MemoryDriveResponse::Json(value) => Ok(value),
-                    MemoryDriveResponse::Bytes(_) => {
-                        Err("Expected JSON response but transport returned bytes".to_string())
-                    }
-                }
-            })
-        }
-
-        fn request_bytes_with_etag<'a>(
-            &'a self,
-            method: Method,
-            url: &'a str,
-            access_token: &'a str,
-            content_type: Option<String>,
-            body: Option<Vec<u8>>,
-            max_response_bytes: usize,
-        ) -> sync_drive::TransportFuture<'a, (Vec<u8>, Option<String>)> {
-            let transport = self.clone();
-            let url = url.to_string();
-            let access_token = access_token.to_string();
-            Box::pin(async move {
-                let response =
-                    transport.handle_request(method, &url, &access_token, content_type, body)?;
-                match response {
-                    MemoryDriveResponse::Bytes(bytes) => {
-                        if bytes.len() > max_response_bytes {
-                            return Err(format!(
-                                "Test Drive response exceeded the {max_response_bytes} byte limit"
-                            ));
-                        }
-                        Ok((bytes, None))
-                    }
-                    MemoryDriveResponse::Json(_) => {
-                        Err("Expected byte response but transport returned JSON".to_string())
-                    }
-                }
-            })
+    fn test_file_metadata(file: &StoredTestFile) -> RemoteObjectMetadata {
+        RemoteObjectMetadata {
+            id: file.id.clone(),
+            name: file.name.clone(),
+            mime_type: None,
+            size: Some(file.bytes.len().to_string()),
+            modified_time: Some(file.modified_time.clone()),
         }
     }
 
-    impl MemoryDriveTransport {
+    impl MemoryRemoteStore {
         fn new() -> Self {
             Self {
-                state: Arc::new(Mutex::new(TestDriveState {
-                    next_id: 0,
-                    next_timestamp: 0,
-                    files: BTreeMap::new(),
-                    requests: Vec::new(),
-                    expected_access_token: "access-token".to_string(),
-                    overwrite_manifest_after_write: None,
-                    after_next_request: None,
-                })),
+                state: Arc::new(Mutex::new(TestRemoteState::default())),
             }
         }
 
@@ -4368,7 +4251,7 @@ mod tests {
             self.state.lock().unwrap().overwrite_manifest_after_write = Some(manifest);
         }
 
-        fn recorded_requests(&self) -> Vec<(Method, String)> {
+        fn recorded_requests(&self) -> Vec<String> {
             self.state.lock().unwrap().requests.clone()
         }
 
@@ -4376,234 +4259,316 @@ mod tests {
             self.state.lock().unwrap().requests.clear();
         }
 
-        fn handle_request(
+        /// Records the operation and runs a pending after-request hook once the
+        /// state lock is released, as a concurrent writer would.
+        fn finish_request<T>(
             &self,
-            method: Method,
-            url: &str,
-            access_token: &str,
-            content_type: Option<String>,
-            body: Option<Vec<u8>>,
-        ) -> Result<MemoryDriveResponse, String> {
-            let url = Url::parse(url).map_err(|e| e.to_string())?;
-            let path = url.path();
-
-            let after_request = {
+            operation: &str,
+            result: Result<T, String>,
+        ) -> Result<T, String> {
+            let hook = {
                 let mut state = self.state.lock().unwrap();
-                state.requests.push((method.clone(), url.to_string()));
+                state.requests.push(operation.to_string());
                 state.after_next_request.take()
             };
-            if let Some(after_request) = after_request {
-                after_request();
+            if let Some(hook) = hook {
+                hook();
             }
-
-            self.authorize_request(access_token)?;
-
-            if method == Method::GET && path.ends_with("/drive/v3/files") {
-                let query = url
-                    .query_pairs()
-                    .find(|(key, _)| key == "q")
-                    .map(|(_, value)| value.to_string());
-                let state = self.state.lock().unwrap();
-                let mut files = state.files.values().cloned().collect::<Vec<_>>();
-                if let Some(query) = query.as_deref() {
-                    files.retain(|file| file_matches_query(file, query));
-                }
-
-                return Ok(MemoryDriveResponse::Json(serde_json::json!({
-                    "files": files.into_iter().map(file_to_json).collect::<Vec<_>>()
-                })));
-            }
-
-            if method == Method::GET && path.contains("/drive/v3/files/") {
-                let file_id = path
-                    .rsplit('/')
-                    .next()
-                    .ok_or_else(|| "Missing file id".to_string())?;
-                let alt = url
-                    .query_pairs()
-                    .find(|(key, _)| key == "alt")
-                    .map(|(_, value)| value.to_string());
-                let state = self.state.lock().unwrap();
-                let file = state
-                    .files
-                    .get(file_id)
-                    .ok_or_else(|| "File not found".to_string())?;
-
-                return if alt.as_deref() == Some("media") {
-                    Ok(MemoryDriveResponse::Bytes(file.bytes.clone()))
-                } else {
-                    Ok(MemoryDriveResponse::Json(file_to_json(file.clone())))
-                };
-            }
-
-            if method == Method::GET && path.contains("/drive/v2/files/") {
-                let file_id = path
-                    .rsplit('/')
-                    .next()
-                    .ok_or_else(|| "Missing file id".to_string())?;
-                let state = self.state.lock().unwrap();
-                let file = state
-                    .files
-                    .get(file_id)
-                    .ok_or_else(|| "File not found".to_string())?;
-                return Ok(MemoryDriveResponse::Json(serde_json::json!({
-                    "etag": format!("\"{}\"", file.modified_time)
-                })));
-            }
-
-            if method == Method::POST && path.ends_with("/upload/drive/v3/files") {
-                let content_type =
-                    content_type.ok_or_else(|| "Missing upload Content-Type".to_string())?;
-                let body = body.ok_or_else(|| "Missing upload body".to_string())?;
-                let (metadata, bytes) = parse_multipart_related(&content_type, &body)?;
-
-                let mut state = self.state.lock().unwrap();
-                state.next_id += 1;
-                let id = format!("file_{}", state.next_id);
-                let file = StoredTestFile {
-                    id: id.clone(),
-                    name: metadata.name.clone(),
-                    mime_type: metadata.mime_type.clone(),
-                    modified_time: next_timestamp(&mut state),
-                    parents: metadata.parents,
-                    bytes,
-                };
-                state.files.insert(id.clone(), file.clone());
-                maybe_overwrite_manifest_after_write(&mut state, &metadata.name);
-                return Ok(MemoryDriveResponse::Json(file_to_json(file)));
-            }
-
-            if method == Method::PATCH && path.contains("/upload/drive/v3/files/") {
-                let content_type =
-                    content_type.ok_or_else(|| "Missing upload Content-Type".to_string())?;
-                let body = body.ok_or_else(|| "Missing upload body".to_string())?;
-                let (metadata, bytes) = parse_multipart_related(&content_type, &body)?;
-                let file_id = path
-                    .rsplit('/')
-                    .next()
-                    .ok_or_else(|| "Missing file id".to_string())?;
-
-                let mut state = self.state.lock().unwrap();
-                let modified_time = next_timestamp(&mut state);
-                let file = state
-                    .files
-                    .get_mut(file_id)
-                    .ok_or_else(|| "File not found".to_string())?;
-                file.name = metadata.name.clone();
-                file.mime_type = metadata.mime_type.clone();
-                file.bytes = bytes;
-                file.modified_time = modified_time;
-                if !metadata.parents.is_empty() {
-                    file.parents = metadata.parents;
-                }
-                let updated = file.clone();
-                maybe_overwrite_manifest_after_write(&mut state, &metadata.name);
-                return Ok(MemoryDriveResponse::Json(file_to_json(updated)));
-            }
-
-            if method == Method::PUT && path.contains("/upload/drive/v2/files/") {
-                let body = body.ok_or_else(|| "Missing upload body".to_string())?;
-                let file_id = path
-                    .rsplit('/')
-                    .next()
-                    .ok_or_else(|| "Missing file id".to_string())?;
-
-                let mut state = self.state.lock().unwrap();
-                let modified_time = next_timestamp(&mut state);
-                let file = state
-                    .files
-                    .get_mut(file_id)
-                    .ok_or_else(|| "File not found".to_string())?;
-                file.bytes = body;
-                file.modified_time = modified_time;
-                if let Some(content_type) = content_type {
-                    file.mime_type = content_type;
-                }
-                let name = file.name.clone();
-                maybe_overwrite_manifest_after_write(&mut state, &name);
-                return Ok(MemoryDriveResponse::Json(serde_json::json!({
-                    "id": file_id
-                })));
-            }
-
-            Err(format!("Unhandled transport request: {} {}", method, url))
+            result
         }
 
-        fn etag_for_file_url(&self, url: &str) -> Option<String> {
-            let file_id = Url::parse(url).ok()?.path().rsplit('/').next()?.to_string();
-            self.state
-                .lock()
-                .ok()?
+        fn find_by_name(state: &TestRemoteState, name: &str) -> Option<StoredTestFile> {
+            state.files.values().find(|file| file.name == name).cloned()
+        }
+
+        fn put_file(state: &mut TestRemoteState, name: &str, bytes: Vec<u8>) -> StoredTestFile {
+            let modified_time = next_timestamp(state);
+            let existing_id = state
                 .files
-                .get(&file_id)
-                .map(|file| format!("\"{}\"", file.modified_time))
-        }
-
-        fn check_if_match(
-            &self,
-            method: &Method,
-            url: &str,
-            headers: &[(String, String)],
-        ) -> Result<(), String> {
-            if method != Method::PATCH && method != Method::PUT {
-                return Ok(());
-            }
-            let Some((_, expected)) = headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("if-match"))
-            else {
-                return Ok(());
+                .values()
+                .find(|file| file.name == name)
+                .map(|file| file.id.clone());
+            let id = existing_id.unwrap_or_else(|| {
+                state.next_id += 1;
+                format!("file_{}", state.next_id)
+            });
+            let file = StoredTestFile {
+                id: id.clone(),
+                name: name.to_string(),
+                modified_time,
+                bytes,
             };
-            if self.etag_for_file_url(url).as_deref() == Some(expected.as_str()) {
-                Ok(())
-            } else {
-                Err("Google Drive API request failed with status 412 Precondition Failed".into())
-            }
+            state.files.insert(id, file.clone());
+            file
         }
 
-        fn authorize_request(&self, access_token: &str) -> Result<(), String> {
+        fn manifest_from_file(file: &StoredTestFile) -> Result<RemoteManifestFile, String> {
+            let manifest: RemoteSyncManifest =
+                serde_json::from_slice(&file.bytes).map_err(|e| e.to_string())?;
+            sync_remote::validate_remote_manifest_compatibility(&manifest)?;
+            Ok(RemoteManifestFile {
+                file: test_file_metadata(file),
+                manifest,
+                etag: file.modified_time.clone(),
+            })
+        }
+
+        fn read_manifest_now(
+            &self,
+            profile_id: &str,
+        ) -> Result<Option<RemoteManifestFile>, String> {
             let state = self.state.lock().unwrap();
-            if access_token == state.expected_access_token {
-                Ok(())
-            } else {
-                Err("Unauthorized".to_string())
+            Self::find_by_name(&state, &sync_remote::manifest_file_name(profile_id))
+                .map(|file| Self::manifest_from_file(&file))
+                .transpose()
+        }
+
+        fn upsert_now(
+            &self,
+            manifest: &RemoteSyncManifest,
+        ) -> Result<ManifestWriteOutcome, String> {
+            let existing = self.read_manifest_now(&manifest.profile_id)?;
+            if let Some(existing) = existing.as_ref() {
+                if manifest.remote_generation
+                    != sync_remote::next_remote_generation(existing.manifest.remote_generation)?
+                {
+                    return Ok(ManifestWriteOutcome {
+                        file: existing.file.clone(),
+                        written_manifest: manifest.clone(),
+                        confirmed_manifest: existing.manifest.clone(),
+                        race_won: false,
+                    });
+                }
+            } else if manifest.remote_generation != 1 {
+                return Err(format!(
+                    "Cannot create manifest at generation {}; the first generation must be 1",
+                    manifest.remote_generation
+                ));
             }
+
+            {
+                let mut state = self.state.lock().unwrap();
+                let name = sync_remote::manifest_file_name(&manifest.profile_id);
+                let current_etag = Self::find_by_name(&state, &name).map(|file| file.modified_time);
+                // Compare-and-swap on the etag read above.
+                if current_etag == existing.as_ref().map(|remote| remote.etag.clone()) {
+                    Self::put_file(&mut state, &name, serde_json::to_vec(manifest).unwrap());
+                }
+                if let Some(rival) = state.overwrite_manifest_after_write.take() {
+                    Self::put_file(&mut state, &name, serde_json::to_vec(&rival).unwrap());
+                }
+            }
+
+            let confirmed = self
+                .read_manifest_now(&manifest.profile_id)?
+                .ok_or_else(|| "Manifest disappeared after write".to_string())?;
+            Ok(ManifestWriteOutcome {
+                file: confirmed.file.clone(),
+                written_manifest: manifest.clone(),
+                race_won: confirmed.manifest.snapshot_id == manifest.snapshot_id
+                    && confirmed.manifest.remote_generation == manifest.remote_generation,
+                confirmed_manifest: confirmed.manifest,
+            })
+        }
+
+        fn blob_files_now(&self) -> BTreeMap<String, RemoteObjectMetadata> {
+            let state = self.state.lock().unwrap();
+            state
+                .files
+                .values()
+                .filter_map(|file| {
+                    file.name
+                        .strip_prefix("kechimochi-blob-")
+                        .map(|hash| (hash.to_string(), test_file_metadata(file)))
+                })
+                .collect()
+        }
+
+        fn upload_blob_now(
+            &self,
+            sha256: &str,
+            bytes: &[u8],
+            check_existing: bool,
+        ) -> Result<RemoteObjectMetadata, String> {
+            sync_remote::validate_cover_blob_size(bytes)?;
+            let actual = sync_remote::compute_sha256_hex(bytes);
+            if actual != sha256 {
+                return Err(format!(
+                    "Blob upload hash mismatch (expected {sha256}, got {actual})"
+                ));
+            }
+            let mut state = self.state.lock().unwrap();
+            let name = test_blob_file_name(sha256);
+            if check_existing {
+                if let Some(file) = Self::find_by_name(&state, &name) {
+                    return Ok(test_file_metadata(&file));
+                }
+            }
+            Ok(test_file_metadata(&Self::put_file(
+                &mut state,
+                &name,
+                bytes.to_vec(),
+            )))
         }
     }
 
-    fn test_client_config() -> GoogleOAuthClientConfig {
-        GoogleOAuthClientConfig {
-            client_id: "client-id".to_string(),
-            client_secret: Some("client-secret".to_string()),
-            auth_endpoint: "https://accounts.example.test/authorize".to_string(),
-            token_endpoint: "https://oauth.example.test/token".to_string(),
-            scope: GOOGLE_DRIVE_APPDATA_SCOPE.to_string(),
-            callback_timeout_secs: 5,
+    #[allow(clippy::manual_async_fn)]
+    impl RemoteSyncStore for MemoryRemoteStore {
+        fn list_remote_sync_profiles<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+        ) -> impl Future<Output = Result<Vec<RemoteManifestFile>, String>> + Send + 'a {
+            async move {
+                let result = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .files
+                        .values()
+                        .filter(|file| file.name.starts_with("kechimochi-manifest-"))
+                        .map(Self::manifest_from_file)
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                self.finish_request("list_remote_sync_profiles", result)
+            }
+        }
+
+        fn read_manifest<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            profile_id: &'a str,
+        ) -> impl Future<Output = Result<Option<RemoteManifestFile>, String>> + Send + 'a {
+            async move {
+                let result = self.read_manifest_now(profile_id);
+                self.finish_request("read_manifest", result)
+            }
+        }
+
+        fn upsert_manifest_and_confirm<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            manifest: &'a RemoteSyncManifest,
+        ) -> impl Future<Output = Result<ManifestWriteOutcome, String>> + Send + 'a {
+            async move {
+                let result = self.upsert_now(manifest);
+                self.finish_request("upsert_manifest_and_confirm", result)
+            }
+        }
+
+        fn upload_snapshot<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            profile_id: &'a str,
+            snapshot: &'a SyncSnapshot,
+        ) -> impl Future<Output = Result<UploadedSnapshot, String>> + Send + 'a {
+            async move {
+                let result = sync_remote::archive_snapshot(snapshot).map(|archive| {
+                    let mut state = self.state.lock().unwrap();
+                    let name = test_snapshot_file_name(profile_id, &snapshot.snapshot_id);
+                    let file = match Self::find_by_name(&state, &name) {
+                        Some(file) => file,
+                        None => Self::put_file(&mut state, &name, archive.gzipped_bytes),
+                    };
+                    UploadedSnapshot {
+                        file: test_file_metadata(&file),
+                        snapshot_sha256: archive.sha256,
+                    }
+                });
+                self.finish_request("upload_snapshot", result)
+            }
+        }
+
+        fn download_snapshot<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            profile_id: &'a str,
+            snapshot_id: &'a str,
+            expected_sha256: &'a str,
+        ) -> impl Future<Output = Result<SyncSnapshot, String>> + Send + 'a {
+            async move {
+                let file = {
+                    let state = self.state.lock().unwrap();
+                    Self::find_by_name(&state, &test_snapshot_file_name(profile_id, snapshot_id))
+                };
+                let result = file
+                    .ok_or_else(|| format!("Remote snapshot '{snapshot_id}' is missing"))
+                    .and_then(|file| {
+                        sync_remote::parse_archived_snapshot(&file.bytes, expected_sha256)
+                    });
+                self.finish_request("download_snapshot", result)
+            }
+        }
+
+        fn list_blob_hashes<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+        ) -> impl Future<Output = Result<BTreeSet<String>, String>> + Send + 'a {
+            async move {
+                let result = Ok(self.blob_files_now().into_keys().collect());
+                self.finish_request("list_blob_hashes", result)
+            }
+        }
+
+        fn list_blob_files<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+        ) -> impl Future<Output = Result<BTreeMap<String, RemoteObjectMetadata>, String>> + Send + 'a
+        {
+            async move {
+                let result = Ok(self.blob_files_now());
+                self.finish_request("list_blob_files", result)
+            }
+        }
+
+        fn upload_blob<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            sha256: &'a str,
+            bytes: &'a [u8],
+        ) -> impl Future<Output = Result<RemoteObjectMetadata, String>> + Send + 'a {
+            async move {
+                let result = self.upload_blob_now(sha256, bytes, true);
+                self.finish_request("upload_blob", result)
+            }
+        }
+
+        fn upload_blob_known_missing<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            sha256: &'a str,
+            bytes: &'a [u8],
+        ) -> impl Future<Output = Result<RemoteObjectMetadata, String>> + Send + 'a {
+            async move {
+                let result = self.upload_blob_now(sha256, bytes, false);
+                self.finish_request("upload_blob_known_missing", result)
+            }
+        }
+
+        fn download_blob_by_id<'a>(
+            &'a self,
+            _token_store: &'a dyn SecureTokenStore,
+            object_id: &'a str,
+            max_bytes: usize,
+        ) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'a {
+            async move {
+                let file = self.state.lock().unwrap().files.get(object_id).cloned();
+                let result = match file {
+                    None => Err(format!("Remote object '{object_id}' is missing")),
+                    Some(file) if file.bytes.len() > max_bytes => {
+                        Err(format!("Remote object exceeds the {max_bytes} byte limit"))
+                    }
+                    Some(file) => Ok(file.bytes),
+                };
+                self.finish_request("download_blob_by_id", result)
+            }
         }
     }
 
     fn test_token_store() -> MemoryTokenStore {
-        let store = MemoryTokenStore::default();
-        store
-            .save_tokens(&StoredGoogleTokens {
-                refresh_token: "refresh-token".to_string(),
-                access_token: Some("access-token".to_string()),
-                access_token_expires_at: Some("2999-01-01T00:00:00Z".to_string()),
-                scope: Some(GOOGLE_DRIVE_APPDATA_SCOPE.to_string()),
-                token_type: Some("Bearer".to_string()),
-                google_account_email: Some("user@example.com".to_string()),
-            })
-            .unwrap();
-        store
+        MemoryTokenStore::signed_in("uid_test", "user@example.com")
     }
 
-    fn build_client(transport: MemoryDriveTransport) -> GoogleDriveClient<MemoryDriveTransport> {
-        GoogleDriveClient::new_with_transport(
-            test_client_config(),
-            "https://drive.example.test/drive/v3",
-            "https://drive.example.test/upload/drive/v3",
-            transport,
-        )
+    fn build_client(store: MemoryRemoteStore) -> MemoryRemoteStore {
+        store
     }
 
     fn setup_app() -> (TempDir, Arc<Mutex<Connection>>) {
@@ -4704,7 +4669,7 @@ mod tests {
     }
 
     async fn upload_remote_snapshot_for_test(
-        client: &GoogleDriveClient<MemoryDriveTransport>,
+        client: &MemoryRemoteStore,
         token_store: &MemoryTokenStore,
         config: &SyncConfig,
         previous_generation: i64,
@@ -4732,7 +4697,7 @@ mod tests {
     async fn queue_title_conflict_for_test(
         app_dir: &Path,
         conn: &Arc<Mutex<Connection>>,
-        client: &GoogleDriveClient<MemoryDriveTransport>,
+        client: &MemoryRemoteStore,
         token_store: &MemoryTokenStore,
     ) -> String {
         let media_uid = add_media(conn, "Base Title");
@@ -4777,7 +4742,7 @@ mod tests {
     async fn queue_remote_duplicate_for_test(
         app_dir: &Path,
         conn: &Arc<Mutex<Connection>>,
-        client: &GoogleDriveClient<MemoryDriveTransport>,
+        client: &MemoryRemoteStore,
         token_store: &MemoryTokenStore,
         title: &str,
     ) -> (SyncConfig, String, String) {
@@ -4898,111 +4863,15 @@ mod tests {
         cursor.into_inner()
     }
 
-    fn file_to_json(file: StoredTestFile) -> serde_json::Value {
-        serde_json::json!({
-            "id": file.id,
-            "name": file.name,
-            "mimeType": file.mime_type,
-            "size": file.bytes.len().to_string(),
-            "modifiedTime": file.modified_time,
-        })
-    }
-
-    fn file_matches_query(file: &StoredTestFile, query: &str) -> bool {
-        let exact_name = query
-            .split("name = '")
-            .nth(1)
-            .and_then(|rest| rest.split('\'').next());
-        if let Some(name) = exact_name {
-            return file.name == name;
-        }
-
-        let prefix = query
-            .split("name contains '")
-            .nth(1)
-            .and_then(|rest| rest.split('\'').next());
-        if let Some(prefix) = prefix {
-            return file.name.contains(prefix);
-        }
-
-        true
-    }
-
-    fn next_timestamp(state: &mut TestDriveState) -> String {
+    fn next_timestamp(state: &mut TestRemoteState) -> String {
         state.next_timestamp += 1;
         format!("2026-04-02T10:00:{:02}Z", state.next_timestamp)
-    }
-
-    fn parse_multipart_related(
-        content_type: &str,
-        body: &[u8],
-    ) -> Result<(TestUploadMetadata, Vec<u8>), String> {
-        let boundary = content_type
-            .split("boundary=")
-            .nth(1)
-            .ok_or_else(|| "Missing multipart boundary".to_string())?;
-
-        let first_prefix = format!("--{boundary}\r\n");
-        let second_prefix = format!("\r\n--{boundary}\r\n");
-        let final_suffix = format!("\r\n--{boundary}--\r\n");
-
-        let after_first = body
-            .strip_prefix(first_prefix.as_bytes())
-            .ok_or_else(|| "Multipart body missing first boundary".to_string())?;
-        let first_header_end = find_bytes(after_first, b"\r\n\r\n")
-            .ok_or_else(|| "Multipart metadata headers missing".to_string())?;
-        let metadata_start = first_header_end + 4;
-        let metadata_end = find_bytes(&after_first[metadata_start..], second_prefix.as_bytes())
-            .ok_or_else(|| "Multipart metadata section missing".to_string())?
-            + metadata_start;
-        let metadata = serde_json::from_slice::<TestUploadMetadata>(
-            &after_first[metadata_start..metadata_end],
-        )
-        .map_err(|e| e.to_string())?;
-
-        let after_second = &after_first[metadata_end + second_prefix.len()..];
-        let second_header_end = find_bytes(after_second, b"\r\n\r\n")
-            .ok_or_else(|| "Multipart media headers missing".to_string())?;
-        let data_start = second_header_end + 4;
-        let data_end = find_bytes(&after_second[data_start..], final_suffix.as_bytes())
-            .ok_or_else(|| "Multipart final boundary missing".to_string())?
-            + data_start;
-
-        Ok((metadata, after_second[data_start..data_end].to_vec()))
-    }
-
-    fn maybe_overwrite_manifest_after_write(state: &mut TestDriveState, file_name: &str) {
-        if !file_name.starts_with("kechimochi-manifest-") {
-            return;
-        }
-
-        let Some(override_manifest) = state.overwrite_manifest_after_write.take() else {
-            return;
-        };
-        let override_name = sync_drive::manifest_file_name(&override_manifest.profile_id);
-        let target_id = state
-            .files
-            .iter()
-            .find_map(|(id, file)| (file.name == override_name).then(|| id.clone()));
-        let modified_time = next_timestamp(state);
-        if let Some(target_id) = target_id {
-            if let Some(file) = state.files.get_mut(&target_id) {
-                file.bytes = serde_json::to_vec(&override_manifest).unwrap();
-                file.modified_time = modified_time;
-            }
-        }
-    }
-
-    fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-        haystack
-            .windows(needle.len())
-            .position(|window| window == needle)
     }
 
     #[tokio::test]
     async fn create_remote_sync_profile_persists_sync_state() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
 
@@ -5048,7 +4917,7 @@ mod tests {
     #[tokio::test]
     async fn create_remote_profile_stays_dirty_when_local_data_changes_during_upload() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Initial create target");
@@ -5089,7 +4958,7 @@ mod tests {
     #[tokio::test]
     async fn noop_clean_finalization_rechecks_under_the_database_mutex() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Initially clean");
         create_remote_sync_profile_with_client(
@@ -5142,7 +5011,7 @@ mod tests {
     #[tokio::test]
     async fn publish_stays_dirty_when_local_data_changes_during_network_upload() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Base publish target");
@@ -5214,7 +5083,7 @@ mod tests {
     #[tokio::test]
     async fn create_remote_sync_profile_reports_progress_updates() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
         let updates = Arc::new(Mutex::new(Vec::new()));
@@ -5255,7 +5124,7 @@ mod tests {
     #[tokio::test]
     async fn attach_remote_sync_profile_inherits_remote_profile_name_for_pristine_local_db() {
         let (source_dir, source_conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
 
@@ -5316,7 +5185,7 @@ mod tests {
     #[tokio::test]
     async fn attach_cover_failure_keeps_a_recoverable_journal_for_run_sync() {
         let (source_dir, source_conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let source_uid = add_media(&source_conn, "Remote with cover");
@@ -5395,7 +5264,7 @@ mod tests {
     #[tokio::test]
     async fn materialize_snapshot_cover_blobs_lists_remote_blob_inventory_once() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
 
@@ -5449,12 +5318,7 @@ mod tests {
         let list_requests = transport
             .recorded_requests()
             .into_iter()
-            .filter(|(method, request_url)| {
-                *method == Method::GET
-                    && Url::parse(request_url)
-                        .map(|url| url.path().ends_with("/drive/v3/files"))
-                        .unwrap_or(false)
-            })
+            .filter(|operation| operation.starts_with("list_"))
             .count();
 
         assert_eq!(list_requests, 1);
@@ -5468,7 +5332,7 @@ mod tests {
 
     #[tokio::test]
     async fn cover_materialization_preserves_live_cover_changes_and_deletions_during_download() {
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let remote_cover = encode_test_png(44);
@@ -5551,7 +5415,7 @@ mod tests {
     #[tokio::test]
     async fn cover_materialization_uses_the_journaled_post_apply_baseline_before_initial_capture() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Post-apply cover edit");
@@ -5596,7 +5460,7 @@ mod tests {
     #[tokio::test]
     async fn stale_local_cover_cache_is_rejected_before_installing_its_path() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let source_uid = add_media(&conn, "Cached source");
@@ -5663,7 +5527,7 @@ mod tests {
     #[tokio::test]
     async fn cover_upload_revalidates_bytes_after_the_remote_inventory_await() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Upload cover race");
@@ -5704,7 +5568,7 @@ mod tests {
     #[tokio::test]
     async fn run_sync_queues_conflicts_and_resolution_restores_local_choice() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
 
@@ -5806,7 +5670,7 @@ mod tests {
             ("Base Title", MergeSide::Local, "Base Title"),
         ] {
             let (temp_dir, conn) = setup_app();
-            let client = build_client(MemoryDriveTransport::new());
+            let client = build_client(MemoryRemoteStore::new());
             let token_store = test_token_store();
             let media_uid =
                 queue_title_conflict_for_test(temp_dir.path(), &conn, &client, &token_store).await;
@@ -5833,7 +5697,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_media_while_a_field_conflict_is_open_prunes_the_stale_conflict() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let media_uid =
             queue_title_conflict_for_test(temp_dir.path(), &conn, &client, &token_store).await;
@@ -5878,7 +5742,7 @@ mod tests {
     #[tokio::test]
     async fn conflict_tokens_make_lost_responses_idempotent_without_consuming_the_next_choice() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let first_uid = add_media(&conn, "First");
         let second_uid = add_media(&conn, "Second");
@@ -6005,7 +5869,7 @@ mod tests {
     #[tokio::test]
     async fn duplicate_resolution_receipt_is_durable_while_another_duplicate_waits() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let local_uid = add_media(&conn, "Shared duplicate");
         create_remote_sync_profile_with_client(
@@ -6127,7 +5991,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_split_conflict_queue_migrates_before_resolution() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Legacy local");
         create_remote_sync_profile_with_client(
@@ -6183,7 +6047,7 @@ mod tests {
     #[tokio::test]
     async fn no_conflict_apply_rebases_live_edits_and_returns_the_committed_target() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Original");
         create_remote_sync_profile_with_client(
@@ -6259,7 +6123,7 @@ mod tests {
     #[tokio::test]
     async fn applying_false_phase_uses_commit_proof_without_replaying_over_live_edits() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Apply crash base");
         create_remote_sync_profile_with_client(
@@ -6339,7 +6203,7 @@ mod tests {
     #[tokio::test]
     async fn resolution_retry_recovers_after_database_apply_before_journal_cleanup() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
 
@@ -6430,7 +6294,7 @@ mod tests {
     #[tokio::test]
     async fn run_sync_requires_explicit_combine_for_same_pair_with_different_uids() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
 
@@ -6666,7 +6530,7 @@ mod tests {
     #[tokio::test]
     async fn keep_both_publishes_and_redownloads_isolated_histories_without_a_tombstone() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
         let (config, local_uid, remote_uid) = queue_remote_duplicate_for_test(
@@ -6804,7 +6668,7 @@ mod tests {
     #[tokio::test]
     async fn attach_queues_duplicate_identity_until_an_explicit_resolution() {
         let (source_dir, source_conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
         let remote_uid = add_media(&source_conn, "Attach collision");
@@ -6883,7 +6747,7 @@ mod tests {
     #[tokio::test]
     async fn field_resolution_that_creates_an_identity_collision_queues_a_duplicate_choice() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
 
@@ -6981,7 +6845,7 @@ mod tests {
     #[tokio::test]
     async fn pending_conflicts_block_publish_attempts() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
 
@@ -7045,7 +6909,7 @@ mod tests {
     async fn sync_recovers_legacy_cached_record_uids_without_losing_local_changes() {
         for remote_advanced in [false, true] {
             let (temp_dir, conn) = setup_app();
-            let client = build_client(MemoryDriveTransport::new());
+            let client = build_client(MemoryRemoteStore::new());
             let token_store = test_token_store();
             let media_uid = add_media(&conn, "Upgrade history");
             {
@@ -7241,7 +7105,7 @@ mod tests {
     async fn sync_transparently_upgrades_every_shipped_legacy_cloud_schema() {
         for legacy_schema_version in 2..db::CURRENT_SCHEMA_VERSION {
             let (temp_dir, conn) = setup_app();
-            let transport = MemoryDriveTransport::new();
+            let transport = MemoryRemoteStore::new();
             let client = build_client(transport.clone());
             let token_store = test_token_store();
 
@@ -7269,7 +7133,7 @@ mod tests {
                     .await
                     .unwrap();
             legacy_snapshot.db_schema_version = legacy_schema_version;
-            let legacy_archive = sync_drive::archive_snapshot(&legacy_snapshot).unwrap();
+            let legacy_archive = sync_remote::archive_snapshot(&legacy_snapshot).unwrap();
             let mut legacy_manifest = current_manifest.manifest.clone();
             legacy_manifest.db_schema_version = legacy_schema_version;
             legacy_manifest.snapshot_sha256 = legacy_archive.sha256;
@@ -7278,10 +7142,8 @@ mod tests {
                 let mut state = transport.state.lock().unwrap();
                 let snapshot_modified_time = next_timestamp(&mut state);
                 let manifest_modified_time = next_timestamp(&mut state);
-                let snapshot_name = sync_drive::snapshot_file_name(
-                    &config.sync_profile_id,
-                    &legacy_snapshot.snapshot_id,
-                );
+                let snapshot_name =
+                    test_snapshot_file_name(&config.sync_profile_id, &legacy_snapshot.snapshot_id);
                 let snapshot_file = state
                     .files
                     .values_mut()
@@ -7290,7 +7152,7 @@ mod tests {
                 snapshot_file.bytes = legacy_archive.gzipped_bytes;
                 snapshot_file.modified_time = snapshot_modified_time;
 
-                let manifest_name = sync_drive::manifest_file_name(&config.sync_profile_id);
+                let manifest_name = sync_remote::manifest_file_name(&config.sync_profile_id);
                 let manifest_file = state
                     .files
                     .values_mut()
@@ -7339,7 +7201,7 @@ mod tests {
     #[tokio::test]
     async fn publish_lost_race_keeps_sync_status_dirty() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
 
@@ -7397,7 +7259,7 @@ mod tests {
     #[tokio::test]
     async fn replace_local_from_remote_overwrites_local_state_and_clears_conflicts() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
 
@@ -7496,7 +7358,7 @@ mod tests {
     #[tokio::test]
     async fn replace_local_from_remote_drops_local_only_identity_collisions() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
         let local_uid = add_media(&conn, "Same natural identity");
@@ -7560,7 +7422,7 @@ mod tests {
     #[tokio::test]
     async fn replace_cover_retry_does_not_reapply_sqlite_over_a_live_edit() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Before replacement");
@@ -7688,7 +7550,7 @@ mod tests {
     #[tokio::test]
     async fn replace_false_phase_uses_commit_proof_without_replaying_live_edits() {
         let (temp_dir, conn) = setup_app();
-        let client = build_client(MemoryDriveTransport::new());
+        let client = build_client(MemoryRemoteStore::new());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Replace crash base");
         create_remote_sync_profile_with_client(
@@ -7770,7 +7632,7 @@ mod tests {
     #[tokio::test]
     async fn force_publish_local_as_remote_overwrites_remote_and_clears_conflicts() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
 
@@ -7881,7 +7743,7 @@ mod tests {
     #[tokio::test]
     async fn force_publish_uses_pending_remote_base_tombstones_when_cloud_and_cache_are_missing() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport);
         let token_store = test_token_store();
         add_media(&conn, "Local force source");
@@ -7898,8 +7760,9 @@ mod tests {
         let config = SyncConfig {
             sync_profile_id: "prof_force_fallback".to_string(),
             profile_name: local.profile.profile_name.clone(),
-            google_account_email: Some("user@example.com".to_string()),
-            remote_manifest_name: sync_drive::manifest_file_name("prof_force_fallback"),
+            account_email: Some("user@example.com".to_string()),
+            account_uid: None,
+            remote_manifest_name: sync_remote::manifest_file_name("prof_force_fallback"),
             last_confirmed_snapshot_id: Some(remote_base.snapshot_id.clone()),
             last_sync_at: Some(remote_base.created_at.clone()),
             last_sync_status: SyncLifecycleStatus::ConflictPending,
@@ -7948,7 +7811,7 @@ mod tests {
     #[tokio::test]
     async fn force_publish_lost_race_returns_the_real_result_and_clears_stale_force_phase() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Force race base");
@@ -8003,7 +7866,7 @@ mod tests {
     #[tokio::test]
     async fn force_recovery_finalizes_an_already_committed_manifest_without_republishing() {
         let (temp_dir, conn) = setup_app();
-        let transport = MemoryDriveTransport::new();
+        let transport = MemoryRemoteStore::new();
         let client = build_client(transport.clone());
         let token_store = test_token_store();
         let media_uid = add_media(&conn, "Force replay base");
@@ -8083,7 +7946,8 @@ mod tests {
         assert!(!transport
             .recorded_requests()
             .iter()
-            .any(|(method, _)| *method == Method::POST || *method == Method::PATCH));
+            .any(|operation| operation.starts_with("upload_")
+                || operation == "upsert_manifest_and_confirm"));
     }
 
     #[test]

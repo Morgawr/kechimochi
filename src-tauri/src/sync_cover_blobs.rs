@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 use crate::db;
-use crate::sync_drive::MAX_SYNC_COVER_BLOB_BYTES;
+use crate::sync_remote::MAX_SYNC_COVER_BLOB_BYTES;
 use crate::sync_snapshot::{self, SyncSnapshot};
 
 pub trait CoverBlobStore {
