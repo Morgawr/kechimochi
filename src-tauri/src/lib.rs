@@ -227,8 +227,8 @@ fn firebase_config() -> Result<sync_auth::FirebaseConfig, String> {
     sync_auth::FirebaseConfig::from_env()
 }
 
-fn sync_token_store() -> Box<dyn sync_auth::SecureTokenStore> {
-    sync_auth::default_secure_token_store()
+fn sync_token_store(app_dir: &std::path::Path) -> Box<dyn sync_auth::SecureTokenStore> {
+    sync_auth::default_secure_token_store(app_dir)
 }
 
 fn default_local_http_api_bind_host() -> String {
@@ -541,7 +541,7 @@ fn sync_command_setup(
     String,
 > {
     let app_dir = db::get_data_dir(app_handle);
-    let token_store = sync_token_store();
+    let token_store = sync_token_store(&app_dir);
     ensure_session_matches_linked_account(&app_dir, token_store.as_ref())?;
     Ok((app_dir, firebase_config()?, token_store))
 }
@@ -1215,7 +1215,7 @@ fn delete_profile_picture(
 #[tauri::command]
 fn get_sync_status(app_handle: tauri::AppHandle) -> Result<sync_state::SyncStatus, String> {
     let app_dir = db::get_data_dir(&app_handle);
-    let token_store = sync_token_store();
+    let token_store = sync_token_store(&app_dir);
     let session = match token_store.load_session() {
         Ok(session) => session,
         Err(err) => {
@@ -1242,7 +1242,7 @@ fn auth_get_session(
     app_handle: tauri::AppHandle,
 ) -> Result<Option<sync_auth::AuthSession>, String> {
     let app_dir = db::get_data_dir(&app_handle);
-    sync_auth::build_auth_session(&app_dir, sync_token_store().as_ref())
+    sync_auth::build_auth_session(&app_dir, sync_token_store(&app_dir).as_ref())
 }
 
 #[tauri::command]
@@ -1252,7 +1252,7 @@ async fn auth_sign_up(
     password: String,
 ) -> Result<sync_auth::AuthSession, String> {
     let app_dir = db::get_data_dir(&app_handle);
-    let token_store = sync_token_store();
+    let token_store = sync_token_store(&app_dir);
     ensure_device_not_linked_to_an_account(&app_dir)?;
     sync_auth::sign_up(&firebase_config()?, token_store.as_ref(), &email, &password).await?;
     sync_auth::build_auth_session(&app_dir, token_store.as_ref())?
@@ -1266,7 +1266,7 @@ async fn auth_sign_in(
     password: String,
 ) -> Result<sync_auth::AuthSession, String> {
     let app_dir = db::get_data_dir(&app_handle);
-    let token_store = sync_token_store();
+    let token_store = sync_token_store(&app_dir);
     let previous_session = token_store.load_session()?;
     let session =
         sync_auth::sign_in(&firebase_config()?, token_store.as_ref(), &email, &password).await?;
@@ -1530,7 +1530,7 @@ async fn resolve_sync_conflict(
 #[tauri::command]
 fn auth_sign_out(app_handle: tauri::AppHandle) -> Result<(), String> {
     let app_dir = db::get_data_dir(&app_handle);
-    sync_auth::sign_out(&app_dir, sync_token_store().as_ref())
+    sync_auth::sign_out(&app_dir, sync_token_store(&app_dir).as_ref())
 }
 
 /// Permanently deletes the signed-in account and all of its cloud data, after
@@ -1539,7 +1539,7 @@ fn auth_sign_out(app_handle: tauri::AppHandle) -> Result<(), String> {
 async fn auth_delete_account(app_handle: tauri::AppHandle, password: String) -> Result<(), String> {
     let app_dir = db::get_data_dir(&app_handle);
     let config = firebase_config()?;
-    let token_store = sync_token_store();
+    let token_store = sync_token_store(&app_dir);
     // No sync may run while the account's data is being deleted.
     let _sync_guard = sync_state::acquire_sync_lock(&app_dir)?;
     let fresh = sync_auth::reauthenticate(&config, token_store.as_ref(), &password).await?;

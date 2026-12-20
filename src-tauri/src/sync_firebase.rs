@@ -196,19 +196,19 @@ impl FirebaseSyncClient {
 
     // ── HTTP ────────────────────────────────────────────────────────────────
 
-    async fn send(
+    async fn send_once(
         &self,
         method: Method,
         url: &str,
         id_token: &str,
-        body: Option<(Vec<u8>, &str)>,
+        body: Option<(&[u8], &str)>,
         max_bytes: usize,
     ) -> Result<Vec<u8>, FirebaseHttpError> {
         let mut request = self.http.request(method, url).bearer_auth(id_token);
         if let Some((bytes, content_type)) = body {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, content_type)
-                .body(bytes);
+                .body(bytes.to_vec());
         }
         let response = request.send().await.map_err(|e| FirebaseHttpError {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -257,16 +257,61 @@ impl FirebaseSyncClient {
         })
     }
 
+    async fn send(
+        &self,
+        method: Method,
+        url: &str,
+        token_store: &dyn SecureTokenStore,
+        body: Option<(Vec<u8>, &str)>,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, FirebaseHttpError> {
+        let (id_token, _) =
+            self.credentials(token_store)
+                .await
+                .map_err(|message| FirebaseHttpError {
+                    status: StatusCode::UNAUTHORIZED,
+                    api_status: None,
+                    message,
+                })?;
+        let body_ref = body
+            .as_ref()
+            .map(|(bytes, content_type)| (bytes.as_slice(), *content_type));
+        match self
+            .send_once(method.clone(), url, &id_token, body_ref, max_bytes)
+            .await
+        {
+            Err(error) if error.status == StatusCode::UNAUTHORIZED => {
+                // Drop the cached ID token, refresh once (without touching the
+                // sync lock), and retry this request once. HTTP 403 is not
+                // retried because Firestore rules denials are not token expiry.
+                let (refreshed_token, _) =
+                    sync_auth::force_refresh_id_token(&self.config, token_store)
+                        .await
+                        .map_err(|message| FirebaseHttpError {
+                            status: StatusCode::UNAUTHORIZED,
+                            api_status: None,
+                            message,
+                        })?;
+                let body_ref = body
+                    .as_ref()
+                    .map(|(bytes, content_type)| (bytes.as_slice(), *content_type));
+                self.send_once(method, url, &refreshed_token, body_ref, max_bytes)
+                    .await
+            }
+            other => other,
+        }
+    }
+
     async fn send_json<T: for<'de> Deserialize<'de>>(
         &self,
         method: Method,
         url: &str,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         body: Option<&Value>,
     ) -> Result<T, FirebaseHttpError> {
         let body = body.map(|value| (value.to_string().into_bytes(), "application/json"));
         let bytes = self
-            .send(method, url, id_token, body, MAX_JSON_RESPONSE_BYTES)
+            .send(method, url, token_store, body, MAX_JSON_RESPONSE_BYTES)
             .await?;
         serde_json::from_slice(&bytes).map_err(|e| FirebaseHttpError {
             status: StatusCode::OK,
@@ -278,7 +323,7 @@ impl FirebaseSyncClient {
     /// Applies `writes` atomically; returns the commit time.
     async fn commit(
         &self,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         writes: Vec<Value>,
     ) -> Result<String, FirebaseHttpError> {
         let url = format!("{}:commit", self.documents_root());
@@ -286,7 +331,7 @@ impl FirebaseSyncClient {
             .send_json(
                 Method::POST,
                 &url,
-                id_token,
+                token_store,
                 Some(&json!({ "writes": writes })),
             )
             .await?;
@@ -299,11 +344,16 @@ impl FirebaseSyncClient {
 
     async fn get_document(
         &self,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         path: &str,
     ) -> Result<Option<FirestoreDocument>, String> {
         match self
-            .send_json::<FirestoreDocument>(Method::GET, &self.document_url(path), id_token, None)
+            .send_json::<FirestoreDocument>(
+                Method::GET,
+                &self.document_url(path),
+                token_store,
+                None,
+            )
             .await
         {
             Ok(document) => Ok(Some(document)),
@@ -315,7 +365,7 @@ impl FirebaseSyncClient {
     /// Lists a collection. With `names_only` the documents carry no fields.
     async fn list_collection(
         &self,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         collection_path: &str,
         names_only: bool,
     ) -> Result<Vec<FirestoreDocument>, String> {
@@ -335,7 +385,7 @@ impl FirebaseSyncClient {
                 }
             }
             let page: FirestoreListResponse = match self
-                .send_json(Method::GET, url.as_str(), id_token, None)
+                .send_json(Method::GET, url.as_str(), token_store, None)
                 .await
             {
                 Ok(page) => page,
@@ -351,13 +401,17 @@ impl FirebaseSyncClient {
         Ok(documents)
     }
 
-    async fn delete_documents(&self, id_token: &str, paths: &[String]) -> Result<(), String> {
+    async fn delete_documents(
+        &self,
+        token_store: &dyn SecureTokenStore,
+        paths: &[String],
+    ) -> Result<(), String> {
         for batch in paths.chunks(DELETES_PER_COMMIT) {
             let writes = batch
                 .iter()
                 .map(|path| json!({ "delete": self.document_name(path) }))
                 .collect();
-            self.commit(id_token, writes).await?;
+            self.commit(token_store, writes).await?;
         }
         Ok(())
     }
@@ -367,12 +421,12 @@ impl FirebaseSyncClient {
     async fn get_manifest_document(
         &self,
         uid: &str,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         profile_id: &str,
     ) -> Result<Option<RemoteManifestFile>, String> {
         validate_path_segment("profile id", profile_id)?;
         match self
-            .get_document(id_token, &profile_path(uid, profile_id))
+            .get_document(token_store, &profile_path(uid, profile_id))
             .await?
         {
             Some(document) => parse_manifest_document(document, profile_id).map(Some),
@@ -383,7 +437,7 @@ impl FirebaseSyncClient {
     async fn write_manifest_document(
         &self,
         uid: &str,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         manifest: &RemoteSyncManifest,
         expected_update_time: Option<&str>,
     ) -> Result<(), FirebaseHttpError> {
@@ -410,17 +464,17 @@ impl FirebaseSyncClient {
             },
             "currentDocument": precondition,
         });
-        self.commit(id_token, vec![write]).await.map(|_| ())
+        self.commit(token_store, vec![write]).await.map(|_| ())
     }
 
     // ── Chunked objects ─────────────────────────────────────────────────────
 
     async fn object_metadata(
         &self,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         path: &str,
     ) -> Result<Option<StoredObject>, String> {
-        match self.get_document(id_token, path).await? {
+        match self.get_document(token_store, path).await? {
             Some(document) => {
                 parse_stored_object(document, path).map(|object| object.complete.then_some(object))
             }
@@ -430,7 +484,7 @@ impl FirebaseSyncClient {
 
     async fn upload_object(
         &self,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         path: &str,
         bytes: &[u8],
         content_type: &str,
@@ -451,7 +505,8 @@ impl FirebaseSyncClient {
                 }
             })
         };
-        self.commit(id_token, vec![metadata_write(false)]).await?;
+        self.commit(token_store, vec![metadata_write(false)])
+            .await?;
 
         let mut index = 0usize;
         for group in chunks.chunks(CHUNKS_PER_COMMIT) {
@@ -465,10 +520,10 @@ impl FirebaseSyncClient {
                 }));
                 index += 1;
             }
-            self.commit(id_token, writes).await?;
+            self.commit(token_store, writes).await?;
         }
 
-        let commit_time = self.commit(id_token, vec![metadata_write(true)]).await?;
+        let commit_time = self.commit(token_store, vec![metadata_write(true)]).await?;
         Ok(object_metadata_for(
             path,
             bytes.len(),
@@ -479,12 +534,12 @@ impl FirebaseSyncClient {
 
     async fn download_object(
         &self,
-        id_token: &str,
+        token_store: &dyn SecureTokenStore,
         path: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
         let object = self
-            .object_metadata(id_token, path)
+            .object_metadata(token_store, path)
             .await?
             .ok_or_else(|| format!("'{path}' was not found in the cloud"))?;
         if object.size > max_bytes {
@@ -506,7 +561,7 @@ impl FirebaseSyncClient {
                 .send_json(
                     Method::POST,
                     &url,
-                    id_token,
+                    token_store,
                     Some(&json!({ "documents": names })),
                 )
                 .await
@@ -546,24 +601,34 @@ impl FirebaseSyncClient {
 
     /// Deletes an object's metadata document and all of its chunks, including
     /// leftovers from an interrupted upload.
-    async fn delete_object(&self, id_token: &str, path: &str) -> Result<(), String> {
+    async fn delete_object(
+        &self,
+        token_store: &dyn SecureTokenStore,
+        path: &str,
+    ) -> Result<(), String> {
         let mut paths: Vec<String> = self
-            .list_collection(id_token, &format!("{path}/chunks"), true)
+            .list_collection(token_store, &format!("{path}/chunks"), true)
             .await?
             .iter()
             .map(|document| self.relative_path(&document.name).to_string())
             .collect();
         // Metadata last, mirroring the upload order.
         paths.push(path.to_string());
-        self.delete_documents(id_token, &paths).await
+        self.delete_documents(token_store, &paths).await
     }
 
     /// Keeps the newest [`SNAPSHOTS_TO_KEEP`] snapshots of a profile plus any
     /// in `keep`, and deletes the rest. Best effort: storage is only reclaimed.
-    async fn prune_snapshots(&self, uid: &str, id_token: &str, profile_id: &str, keep: &[&str]) {
+    async fn prune_snapshots(
+        &self,
+        uid: &str,
+        token_store: &dyn SecureTokenStore,
+        profile_id: &str,
+        keep: &[&str],
+    ) {
         let collection = snapshots_collection(uid);
         let prefix = format!("{profile_id}.");
-        let Ok(documents) = self.list_collection(id_token, &collection, true).await else {
+        let Ok(documents) = self.list_collection(token_store, &collection, true).await else {
             return;
         };
         let snapshots: Vec<(String, String)> = documents
@@ -578,7 +643,7 @@ impl FirebaseSyncClient {
             .collect();
         for snapshot_id in snapshots_to_prune(snapshots, keep, SNAPSHOTS_TO_KEEP) {
             let _ = self
-                .delete_object(id_token, &format!("{collection}/{prefix}{snapshot_id}"))
+                .delete_object(token_store, &format!("{collection}/{prefix}{snapshot_id}"))
                 .await;
         }
     }
@@ -589,24 +654,11 @@ impl FirebaseSyncClient {
         &self,
         token_store: &dyn SecureTokenStore,
     ) -> Result<Vec<RemoteManifestFile>, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
-        let mut manifests = Vec::new();
-        for document in self
-            .list_collection(&id_token, &profiles_collection(&uid), false)
-            .await?
-        {
-            let profile_id = document_id(&document.name).to_string();
-            let manifest = parse_manifest_document(document, &profile_id)?;
-            validate_remote_manifest_compatibility(&manifest.manifest)?;
-            manifests.push(manifest);
-        }
-        manifests.sort_by(|left, right| {
-            left.manifest
-                .profile_name
-                .cmp(&right.manifest.profile_name)
-                .then_with(|| left.manifest.profile_id.cmp(&right.manifest.profile_id))
-        });
-        Ok(manifests)
+        let (_, uid) = self.credentials(token_store).await?;
+        let documents = self
+            .list_collection(token_store, &profiles_collection(&uid), false)
+            .await?;
+        collect_profile_manifests(documents)
     }
 
     async fn read_manifest_impl(
@@ -614,9 +666,9 @@ impl FirebaseSyncClient {
         token_store: &dyn SecureTokenStore,
         profile_id: &str,
     ) -> Result<Option<RemoteManifestFile>, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let manifest = self
-            .get_manifest_document(&uid, &id_token, profile_id)
+            .get_manifest_document(&uid, token_store, profile_id)
             .await?;
         if let Some(manifest) = manifest.as_ref() {
             validate_remote_manifest_compatibility(&manifest.manifest)?;
@@ -629,10 +681,10 @@ impl FirebaseSyncClient {
         token_store: &dyn SecureTokenStore,
         manifest: &RemoteSyncManifest,
     ) -> Result<ManifestWriteOutcome, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let profile_id = manifest.profile_id.as_str();
         let existing = self
-            .get_manifest_document(&uid, &id_token, profile_id)
+            .get_manifest_document(&uid, token_store, profile_id)
             .await?;
 
         if let Some(existing) = existing.as_ref() {
@@ -655,7 +707,7 @@ impl FirebaseSyncClient {
 
         let expected_update_time = existing.as_ref().map(|remote| remote.etag.as_str());
         if let Err(error) = self
-            .write_manifest_document(&uid, &id_token, manifest, expected_update_time)
+            .write_manifest_document(&uid, token_store, manifest, expected_update_time)
             .await
         {
             if !error.is_precondition_failure() {
@@ -664,7 +716,7 @@ impl FirebaseSyncClient {
         }
 
         let confirmed = self
-            .get_manifest_document(&uid, &id_token, profile_id)
+            .get_manifest_document(&uid, token_store, profile_id)
             .await?
             .ok_or_else(|| {
                 format!("The manifest for profile '{profile_id}' disappeared after a write")
@@ -684,15 +736,15 @@ impl FirebaseSyncClient {
         profile_id: &str,
         snapshot: &SyncSnapshot,
     ) -> Result<UploadedSnapshot, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let path = snapshot_path(&uid, profile_id, &snapshot.snapshot_id)?;
         let archive = archive_snapshot(snapshot)?;
         // Snapshots are immutable and named by id: an existing object is this one.
-        let file = match self.object_metadata(&id_token, &path).await? {
+        let file = match self.object_metadata(token_store, &path).await? {
             Some(existing) => existing.metadata,
             None => {
                 self.upload_object(
-                    &id_token,
+                    token_store,
                     &path,
                     &archive.gzipped_bytes,
                     SNAPSHOT_CONTENT_TYPE,
@@ -704,7 +756,7 @@ impl FirebaseSyncClient {
         // Never prune the snapshot the manifest currently points at: other
         // devices may still be downloading it.
         let current = self
-            .get_manifest_document(&uid, &id_token, profile_id)
+            .get_manifest_document(&uid, token_store, profile_id)
             .await
             .ok()
             .flatten()
@@ -713,7 +765,7 @@ impl FirebaseSyncClient {
         if let Some(current) = current.as_deref() {
             keep.push(current);
         }
-        self.prune_snapshots(&uid, &id_token, profile_id, &keep)
+        self.prune_snapshots(&uid, token_store, profile_id, &keep)
             .await;
 
         Ok(UploadedSnapshot {
@@ -729,10 +781,10 @@ impl FirebaseSyncClient {
         snapshot_id: &str,
         expected_sha256: &str,
     ) -> Result<SyncSnapshot, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let path = snapshot_path(&uid, profile_id, snapshot_id)?;
         let bytes = self
-            .download_object(&id_token, &path, MAX_SNAPSHOT_ARCHIVE_BYTES)
+            .download_object(token_store, &path, MAX_SNAPSHOT_ARCHIVE_BYTES)
             .await
             .map_err(|e| format!("Failed to download snapshot '{snapshot_id}': {e}"))?;
         parse_archived_snapshot(&bytes, expected_sha256)
@@ -742,10 +794,10 @@ impl FirebaseSyncClient {
         &self,
         token_store: &dyn SecureTokenStore,
     ) -> Result<BTreeMap<String, RemoteObjectMetadata>, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let mut files = BTreeMap::new();
         for document in self
-            .list_collection(&id_token, &blobs_collection(&uid), false)
+            .list_collection(token_store, &blobs_collection(&uid), false)
             .await?
         {
             let path = self.relative_path(&document.name).to_string();
@@ -784,10 +836,10 @@ impl FirebaseSyncClient {
                 "Blob upload hash mismatch (expected {sha256}, got {actual_sha256})"
             ));
         }
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let path = format!("{}/{sha256}", blobs_collection(&uid));
         if check_existing {
-            if let Some(document) = self.get_document(&id_token, &path).await? {
+            if let Some(document) = self.get_document(token_store, &path).await? {
                 // An unreadable leftover is overwritten below, as in list_blob_files.
                 if let Ok(existing) = parse_stored_object(document, &path) {
                     if existing.complete {
@@ -796,7 +848,7 @@ impl FirebaseSyncClient {
                 }
             }
         }
-        self.upload_object(&id_token, &path, bytes, BLOB_CONTENT_TYPE)
+        self.upload_object(token_store, &path, bytes, BLOB_CONTENT_TYPE)
             .await
     }
 
@@ -806,14 +858,14 @@ impl FirebaseSyncClient {
         object_id: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         let hash = object_id
             .strip_prefix(&format!("{}/", blobs_collection(&uid)))
             .filter(|hash| is_sha256_hex(hash))
             .ok_or_else(|| format!("'{object_id}' is not one of this account's cover blobs"))?;
         let bytes = self
             .download_object(
-                &id_token,
+                token_store,
                 object_id,
                 max_bytes.min(MAX_SYNC_COVER_BLOB_BYTES),
             )
@@ -831,20 +883,20 @@ impl FirebaseSyncClient {
         &self,
         token_store: &dyn SecureTokenStore,
     ) -> Result<(), String> {
-        let (id_token, uid) = self.credentials(token_store).await?;
+        let (_, uid) = self.credentials(token_store).await?;
         // Manifests go first, so an interrupted deletion never leaves another
         // device a manifest whose snapshot is already gone.
         let profiles: Vec<String> = self
-            .list_collection(&id_token, &profiles_collection(&uid), true)
+            .list_collection(token_store, &profiles_collection(&uid), true)
             .await?
             .iter()
             .map(|profile| self.relative_path(&profile.name).to_string())
             .collect();
-        self.delete_documents(&id_token, &profiles).await?;
+        self.delete_documents(token_store, &profiles).await?;
         for collection in [snapshots_collection(&uid), blobs_collection(&uid)] {
-            for object in self.list_collection(&id_token, &collection, true).await? {
+            for object in self.list_collection(token_store, &collection, true).await? {
                 let object_path = self.relative_path(&object.name).to_string();
-                self.delete_object(&id_token, &object_path).await?;
+                self.delete_object(token_store, &object_path).await?;
             }
         }
         Ok(())
@@ -945,6 +997,34 @@ impl RemoteSyncStore for FirebaseSyncClient {
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
+
+fn collect_profile_manifests(
+    documents: Vec<FirestoreDocument>,
+) -> Result<Vec<RemoteManifestFile>, String> {
+    let mut manifests = Vec::new();
+    for document in documents {
+        let profile_id = document_id(&document.name).to_string();
+        // Skip unreadable/corrupt profile documents so one broken entry cannot
+        // hide valid profiles, while still surfacing valid manifests from a
+        // newer app/schema version.
+        let manifest = match parse_manifest_document(document, &profile_id) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                eprintln!("[sync] ignoring unreadable cloud profile {profile_id}: {error}");
+                continue;
+            }
+        };
+        validate_remote_manifest_compatibility(&manifest.manifest)?;
+        manifests.push(manifest);
+    }
+    manifests.sort_by(|left, right| {
+        left.manifest
+            .profile_name
+            .cmp(&right.manifest.profile_name)
+            .then_with(|| left.manifest.profile_id.cmp(&right.manifest.profile_id))
+    });
+    Ok(manifests)
+}
 
 fn parse_manifest_document(
     document: FirestoreDocument,
@@ -1229,6 +1309,67 @@ mod tests {
     }
 
     #[test]
+    fn profile_listing_skips_corrupt_documents_and_keeps_valid_ones() {
+        let manifest_b = RemoteSyncManifest::new("prof_b", "Beta", "snap_b", "bb", 1, "t1", "dev");
+        let manifest_a = RemoteSyncManifest::new("prof_a", "Alpha", "snap_a", "aa", 2, "t2", "dev");
+        let valid_doc = |id: &str, manifest: &RemoteSyncManifest| FirestoreDocument {
+            name: format!("projects/p/databases/(default)/documents/users/u/profiles/{id}"),
+            fields: BTreeMap::from([(
+                MANIFEST_FIELD.to_string(),
+                json!({ "stringValue": serde_json::to_string(manifest).unwrap() }),
+            )]),
+            update_time: Some("2026-01-01T00:00:00Z".to_string()),
+        };
+        let corrupt_empty = FirestoreDocument {
+            name: "projects/p/databases/(default)/documents/users/u/profiles/prof_empty".to_string(),
+            fields: BTreeMap::new(),
+            update_time: Some("2026-01-01T00:00:00Z".to_string()),
+        };
+        let corrupt_json = FirestoreDocument {
+            name: "projects/p/databases/(default)/documents/users/u/profiles/prof_bad_json"
+                .to_string(),
+            fields: BTreeMap::from([(MANIFEST_FIELD.to_string(), json!({ "stringValue": "{bad" }))]),
+            update_time: Some("2026-01-01T00:00:00Z".to_string()),
+        };
+        let mismatched_id = valid_doc("prof_wrong_key", &manifest_a);
+
+        let listed = collect_profile_manifests(vec![
+            valid_doc("prof_b", &manifest_b),
+            corrupt_empty,
+            corrupt_json,
+            mismatched_id,
+            valid_doc("prof_a", &manifest_a),
+        ])
+        .unwrap();
+
+        let ids: Vec<&str> = listed.iter().map(|m| m.manifest.profile_id.as_str()).collect();
+        assert_eq!(ids, vec!["prof_a", "prof_b"]);
+    }
+
+    #[test]
+    fn profile_listing_still_surfaces_valid_newer_schema_profiles() {
+        let current = RemoteSyncManifest::new("prof_ok", "Current", "snap_1", "aa", 1, "t1", "dev");
+        let mut newer =
+            RemoteSyncManifest::new("prof_future", "Future", "snap_2", "bb", 1, "t2", "dev");
+        newer.db_schema_version = crate::db::CURRENT_SCHEMA_VERSION + 1;
+        let doc = |id: &str, manifest: &RemoteSyncManifest| FirestoreDocument {
+            name: format!("projects/p/databases/(default)/documents/users/u/profiles/{id}"),
+            fields: BTreeMap::from([(
+                MANIFEST_FIELD.to_string(),
+                json!({ "stringValue": serde_json::to_string(manifest).unwrap() }),
+            )]),
+            update_time: Some("2026-01-01T00:00:00Z".to_string()),
+        };
+
+        let error = collect_profile_manifests(vec![
+            doc("prof_ok", &current),
+            doc("prof_future", &newer),
+        ])
+        .unwrap_err();
+        assert!(error.contains("unsupported DB schema version"), "{error}");
+    }
+
+    #[test]
     fn stored_objects_keep_the_full_path_as_id() {
         let hash = compute_sha256_hex(b"twelve bytes");
         let object = parse_stored_object(
@@ -1290,6 +1431,180 @@ mod tests {
             vec!["snap_e".to_string()]
         );
         assert!(snapshots_to_prune(snapshots[..2].to_vec(), &[], 3).is_empty());
+    }
+
+    #[tokio::test]
+    async fn firestore_401_refreshes_cached_id_token_and_retries_once() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        use axum::{
+            http::{HeaderMap, StatusCode as AxumStatus},
+            routing::{get, post},
+            Json, Router,
+        };
+
+        use crate::sync_auth::tests::MemoryTokenStore;
+
+        let firestore_calls = Arc::new(AtomicUsize::new(0));
+        let token_calls = Arc::new(AtomicUsize::new(0));
+        let firestore_calls_handler = Arc::clone(&firestore_calls);
+        let token_calls_handler = Arc::clone(&token_calls);
+
+        let manifest = RemoteSyncManifest::new("prof_1", "Me", "snap_1", "aa", 1, "t1", "dev");
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+
+        let app = Router::new()
+            .route(
+                "/token",
+                post(move || {
+                    let token_calls = Arc::clone(&token_calls_handler);
+                    async move {
+                        token_calls.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({
+                            "id_token": "fresh-id-token",
+                            "refresh_token": "refresh",
+                            "expires_in": "3600",
+                            "user_id": "uid-1"
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/v1/projects/demo/databases/(default)/documents/users/uid-1/profiles/prof_1",
+                get(move |headers: HeaderMap| {
+                    let firestore_calls = Arc::clone(&firestore_calls_handler);
+                    let manifest_json = manifest_json.clone();
+                    async move {
+                        firestore_calls.fetch_add(1, Ordering::SeqCst);
+                        let auth = headers
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok());
+                        if auth == Some("Bearer fresh-id-token") {
+                            (
+                                AxumStatus::OK,
+                                Json(json!({
+                                    "name": "projects/demo/databases/(default)/documents/users/uid-1/profiles/prof_1",
+                                    "fields": {
+                                        MANIFEST_FIELD: { "stringValue": manifest_json }
+                                    },
+                                    "updateTime": "2026-01-01T00:00:00Z"
+                                })),
+                            )
+                        } else {
+                            (
+                                AxumStatus::UNAUTHORIZED,
+                                Json(json!({
+                                    "error": { "status": "UNAUTHENTICATED", "message": "Invalid token" }
+                                })),
+                            )
+                        }
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut config = FirebaseConfig::new("key", "demo");
+        config.token_base_url = format!("http://{addr}");
+        config.firestore_base_url = format!("http://{addr}/v1");
+
+        let client = FirebaseSyncClient::new(config).unwrap();
+        let store = MemoryTokenStore::signed_in("uid-1", "a@example.com");
+
+        let result = client.read_manifest(&store, "prof_1").await.unwrap().unwrap();
+        assert_eq!(result.manifest.profile_id, "prof_1");
+        assert_eq!(firestore_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.load_session().unwrap().unwrap().id_token.as_deref(),
+            Some("fresh-id-token")
+        );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn firestore_403_does_not_refresh_or_retry() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        use axum::{
+            http::StatusCode as AxumStatus,
+            routing::{get, post},
+            Json, Router,
+        };
+
+        use crate::sync_auth::tests::MemoryTokenStore;
+
+        let firestore_calls = Arc::new(AtomicUsize::new(0));
+        let token_calls = Arc::new(AtomicUsize::new(0));
+        let firestore_calls_handler = Arc::clone(&firestore_calls);
+        let token_calls_handler = Arc::clone(&token_calls);
+
+        let app = Router::new()
+            .route(
+                "/token",
+                post(move || {
+                    let token_calls = Arc::clone(&token_calls_handler);
+                    async move {
+                        token_calls.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({
+                            "id_token": "should-not-be-used",
+                            "refresh_token": "refresh",
+                            "expires_in": "3600",
+                            "user_id": "uid-1"
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/v1/projects/demo/databases/(default)/documents/users/uid-1/profiles/prof_1",
+                get(move || {
+                    let firestore_calls = Arc::clone(&firestore_calls_handler);
+                    async move {
+                        firestore_calls.fetch_add(1, Ordering::SeqCst);
+                        (
+                            AxumStatus::FORBIDDEN,
+                            Json(json!({
+                                "error": { "status": "PERMISSION_DENIED", "message": "Denied by rules" }
+                            })),
+                        )
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut config = FirebaseConfig::new("key", "demo");
+        config.token_base_url = format!("http://{addr}");
+        config.firestore_base_url = format!("http://{addr}/v1");
+
+        let client = FirebaseSyncClient::new(config).unwrap();
+        let store = MemoryTokenStore::signed_in("uid-1", "a@example.com");
+
+        let error = client.read_manifest(&store, "prof_1").await.unwrap_err();
+        assert!(error.contains("403"), "{error}");
+        assert_eq!(firestore_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(token_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            store.load_session().unwrap().unwrap().id_token.as_deref(),
+            Some("id-token")
+        );
+
+        server.abort();
     }
 }
 
@@ -1669,12 +1984,9 @@ mod firebase_emulator_tests {
                 .race_won
         );
         let uid = sync_auth::load_account_uid(&session).unwrap().unwrap();
-        let (id_token, _) = sync_auth::get_valid_id_token(&config, &session)
-            .await
-            .unwrap();
         let rival = RemoteSyncManifest::new("prof_cas", "P", "snap_y", "dd", 2, "t4", "dev_b");
         let error = client
-            .write_manifest_document(&uid, &id_token, &rival, Some(&stale.etag))
+            .write_manifest_document(&uid, &session, &rival, Some(&stale.etag))
             .await
             .unwrap_err();
         assert!(error.is_precondition_failure(), "{error:?}");
@@ -1732,12 +2044,12 @@ mod firebase_emulator_tests {
         assert_eq!(client.list_blob_files(&session).await.unwrap().len(), 2);
 
         // An upload interrupted after its first chunk stays invisible to sync...
-        let (id_token, uid) = client.credentials(&session).await.unwrap();
+        let (_, uid) = client.credentials(&session).await.unwrap();
         let leftover_hash = compute_sha256_hex(b"interrupted");
         let leftover = format!("{}/{leftover_hash}", blobs_collection(&uid));
         client
             .commit(
-                &id_token,
+                &session,
                 vec![
                     json!({ "update": {
                         "name": client.document_name(&leftover),
@@ -1790,7 +2102,7 @@ mod firebase_emulator_tests {
         client.delete_all_account_data(&session).await.unwrap();
         // ...and account deletion still removes its chunks.
         assert!(client
-            .get_document(&id_token, &chunk_path(&leftover, 0))
+            .get_document(&session, &chunk_path(&leftover, 0))
             .await
             .unwrap()
             .is_none());

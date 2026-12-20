@@ -593,6 +593,7 @@ export class ProfileView extends Component<ProfileState> {
                     )}
                     <h2 id="profile-name" title="Double click to rename" style="margin: 0; font-size: 2rem; color: var(--text-primary); cursor: pointer; transition: opacity 0.2s;">${currentProfile}</h2>
                     <p style="color: var(--text-secondary); margin-top: 0.5rem;">Manage your profile and data</p>
+                    ${this.renderHeroSignOutControl()}
                 </div>
 
                 ${getServices().supportsReportCardExport() ? renderReportCardButtons(hasLoggedTime) : ''}
@@ -747,6 +748,31 @@ export class ProfileView extends Component<ProfileState> {
 
         this.container.appendChild(content);
         this.setupListeners(content);
+    }
+
+    private canSignOut(): boolean {
+        const { syncSupported, syncStatus } = this.state;
+        return Boolean(
+            syncSupported
+            && syncStatus
+            && (syncStatus.authenticated || syncStatus.state !== 'disconnected')
+        );
+    }
+
+    private renderHeroSignOutControl() {
+        if (!this.canSignOut()) {
+            return '';
+        }
+
+        const accountEmail = this.state.syncStatus?.account_email;
+        return html`
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.55rem; margin-top: 0.9rem;">
+                ${accountEmail
+                    ? html`<span id="profile-hero-account-email" style="font-size: 0.85rem; color: var(--text-secondary);">${accountEmail}</span>`
+                    : ''}
+                <button type="button" class="btn btn-ghost" id="profile-header-btn-sign-out">Sign out</button>
+            </div>
+        `;
     }
 
     private renderAvatar(
@@ -1642,6 +1668,12 @@ export class ProfileView extends Component<ProfileState> {
             });
         });
 
+        root.querySelector('#profile-header-btn-sign-out')?.addEventListener('click', () => {
+            this.handleSignOut().catch(error => {
+                Logger.error('Failed to sign out', error);
+            });
+        });
+
         root.querySelector('#profile-btn-sign-out')?.addEventListener('click', () => {
             this.handleSignOut().catch(error => {
                 Logger.error('Failed to sign out', error);
@@ -2259,6 +2291,7 @@ export class ProfileView extends Component<ProfileState> {
                 () => signOut()
             );
             await this.refreshSyncData(false);
+            globalThis.dispatchEvent(new CustomEvent(EVENTS.LOCAL_DATA_CHANGED));
             await customAlert('Signed Out', 'You have been signed out on this device. Your local library data is unchanged.');
         } catch (error) {
             await customAlert('Cloud Sync Error', `Failed to sign out: ${stringifyError(error)}`);

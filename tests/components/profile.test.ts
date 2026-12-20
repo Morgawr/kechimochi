@@ -1382,6 +1382,36 @@ describe('ProfileView', () => {
         ));
     });
 
+    it('shows a sign out button under the profile header when signed in and hides it when signed out', async () => {
+        vi.mocked(api.getSyncStatus)
+            .mockResolvedValueOnce(buildConnectedSyncStatus({ account_email: 'reader@example.com' }))
+            .mockResolvedValueOnce(buildSyncStatus());
+        vi.mocked(modals.customConfirm).mockResolvedValueOnce(true);
+        vi.mocked(api.signOut).mockResolvedValueOnce();
+
+        const view = new ProfileView(container);
+        view.render();
+
+        await vi.waitFor(() => expect(container.querySelector('#profile-header-btn-sign-out')).not.toBeNull());
+        expect(container.querySelector('#profile-hero-account-email')?.textContent).toBe('reader@example.com');
+
+        (container.querySelector('#profile-header-btn-sign-out') as HTMLButtonElement).click();
+
+        await vi.waitFor(() => expect(api.signOut).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(container.querySelector('#profile-header-btn-sign-out')).toBeNull());
+        expect(container.querySelector('#profile-hero-account-email')).toBeNull();
+    });
+
+    it('hides the profile header sign out button when disconnected and unauthenticated', async () => {
+        vi.mocked(api.getSyncStatus).mockResolvedValue(buildSyncStatus());
+
+        const view = new ProfileView(container);
+        view.render();
+
+        await vi.waitFor(() => expect(container.querySelector('#profile-name')).not.toBeNull());
+        expect(container.querySelector('#profile-header-btn-sign-out')).toBeNull();
+    });
+
     it('deletes account after confirmation and password prompt, and handles cancellations and errors', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildConnectedSyncStatus());
         vi.mocked(modals.customConfirm)

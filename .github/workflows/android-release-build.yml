@@ -81,7 +81,8 @@ jobs:
 
       - name: build android release apk
         env:
-          KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID: release-smoke-test
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
           VITE_APP_VERSION: ${{ steps.release.outputs.version }}
           VITE_APP_CHANNEL: release
           VITE_RELEASE_STAGE: beta

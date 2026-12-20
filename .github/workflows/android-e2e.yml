@@ -87,7 +87,8 @@ jobs:
       - name: build debug APK
         run: npm run tauri -- android build --apk --debug --ci --target x86_64
         env:
-          KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID }}
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
 
       - name: locate debug APK
         # Tauri emits ABI-split APKs (app-x86_64-debug.apk / app-universal-debug.apk),

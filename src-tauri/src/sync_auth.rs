@@ -5,7 +5,10 @@
 //! session (refresh token + cached ID token) lives in the OS secure store
 //! (macOS/iOS Keychain, Windows Credential Manager, Linux Secret Service).
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write as _;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -30,6 +33,7 @@ const ENV_TEST_TOKEN_STORE_PATH: &str = "KECHIMOCHI_SYNC_TEST_TOKEN_STORE_PATH";
 
 const TOKEN_STORE_SERVICE: &str = "kechimochi.firebase-auth";
 const TOKEN_STORE_ACCOUNT: &str = "session";
+const ANDROID_TOKEN_STORE_FILE: &str = "auth_session.json";
 const ID_TOKEN_EXPIRY_SAFETY_MARGIN_SECS: i64 = 120;
 const AUTH_HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
 const AUTH_HTTP_REQUEST_TIMEOUT_SECS: u64 = 60;
@@ -117,7 +121,11 @@ fn runtime_or_bundled(key: &str, bundled: Option<&'static str>) -> Option<String
     })
 }
 
-/// What is kept in the secure store for the signed-in account.
+/// What is kept in memory (and file stores) for the signed-in account.
+///
+/// The OS keyring only persists [`PersistedAuthSession`] (without the
+/// short-lived ID token) so the secret stays well under Windows Credential
+/// Manager's 2,560-byte (1,280 UTF-16 code units) limit.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredAuthSession {
     pub uid: String,
@@ -129,6 +137,49 @@ pub struct StoredAuthSession {
     pub id_token_expires_at: Option<String>,
     #[serde(default)]
     pub email_verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct PersistedAuthSession {
+    uid: String,
+    email: String,
+    refresh_token: String,
+    #[serde(default)]
+    email_verified: bool,
+}
+
+impl From<&StoredAuthSession> for PersistedAuthSession {
+    fn from(session: &StoredAuthSession) -> Self {
+        Self {
+            uid: session.uid.clone(),
+            email: session.email.clone(),
+            refresh_token: session.refresh_token.clone(),
+            email_verified: session.email_verified,
+        }
+    }
+}
+
+impl From<PersistedAuthSession> for StoredAuthSession {
+    fn from(persisted: PersistedAuthSession) -> Self {
+        Self {
+            uid: persisted.uid,
+            email: persisted.email,
+            refresh_token: persisted.refresh_token,
+            id_token: None,
+            id_token_expires_at: None,
+            email_verified: persisted.email_verified,
+        }
+    }
+}
+
+fn serialize_persisted_session(session: &StoredAuthSession) -> Result<String, String> {
+    serde_json::to_string(&PersistedAuthSession::from(session)).map_err(|e| e.to_string())
+}
+
+fn deserialize_persisted_session(raw: &str) -> Result<StoredAuthSession, String> {
+    serde_json::from_str::<PersistedAuthSession>(raw)
+        .map(StoredAuthSession::from)
+        .map_err(|e| e.to_string())
 }
 
 /// What the frontend sees about the signed-in account.
@@ -185,35 +236,76 @@ fn in_process_session_cache() -> &'static Mutex<Option<StoredAuthSession>> {
 
 impl SecureTokenStore for OsSecureTokenStore {
     fn load_session(&self) -> Result<Option<StoredAuthSession>, String> {
-        if let Some(session) = in_process_session_cache().lock().unwrap().clone() {
+        let mut cache = in_process_session_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(session) = cache.clone() {
             return Ok(Some(session));
         }
 
         let parsed = load_secret(&self.service, &self.account)?
-            .map(|raw| serde_json::from_str::<StoredAuthSession>(&raw).map_err(|e| e.to_string()))
+            .map(|raw| deserialize_persisted_session(&raw))
             .transpose()?;
         if let Some(session) = parsed.clone() {
-            *in_process_session_cache().lock().unwrap() = Some(session);
+            *cache = Some(session);
         }
         Ok(parsed)
     }
 
     fn save_session(&self, session: &StoredAuthSession) -> Result<(), String> {
-        let secret = serde_json::to_string(session).map_err(|e| e.to_string())?;
+        let mut cache = in_process_session_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let secret = serialize_persisted_session(session)?;
         save_secret(&self.service, &self.account, &secret)?;
-        *in_process_session_cache().lock().unwrap() = Some(session.clone());
+        *cache = Some(session.clone());
         Ok(())
     }
 
     fn clear_session(&self) -> Result<(), String> {
+        let mut cache = in_process_session_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         delete_secret(&self.service, &self.account)?;
-        *in_process_session_cache().lock().unwrap() = None;
+        *cache = None;
         Ok(())
     }
 }
 
+fn file_token_store_mutex() -> &'static Mutex<()> {
+    static FILE_STORE_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
+    FILE_STORE_MUTEX.get_or_init(|| Mutex::new(()))
+}
+
+fn atomic_write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    temp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.error.to_string())?;
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+pub fn android_token_store_path(app_dir: &Path) -> PathBuf {
+    app_dir.join(ANDROID_TOKEN_STORE_FILE)
+}
+
 impl SecureTokenStore for FileSecureTokenStore {
     fn load_session(&self) -> Result<Option<StoredAuthSession>, String> {
+        let _guard = file_token_store_mutex()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !self.path.exists() {
             return Ok(None);
         }
@@ -224,14 +316,17 @@ impl SecureTokenStore for FileSecureTokenStore {
     }
 
     fn save_session(&self, session: &StoredAuthSession) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
+        let _guard = file_token_store_mutex()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let raw = serde_json::to_string(session).map_err(|e| e.to_string())?;
-        fs::write(&self.path, raw).map_err(|e| e.to_string())
+        atomic_write_private_file(&self.path, raw.as_bytes())
     }
 
     fn clear_session(&self) -> Result<(), String> {
+        let _guard = file_token_store_mutex()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -240,10 +335,20 @@ impl SecureTokenStore for FileSecureTokenStore {
     }
 }
 
-pub fn default_secure_token_store() -> Box<dyn SecureTokenStore> {
+pub fn default_secure_token_store(app_dir: &Path) -> Box<dyn SecureTokenStore> {
     if let Some(store) = FileSecureTokenStore::from_env() {
-        Box::new(store)
-    } else {
+        return Box::new(store);
+    }
+    // `keyring` has no Android backend and falls back to an in-memory mock
+    // store, so Android persists the session atomically inside its sandboxed
+    // app-private data directory instead.
+    #[cfg(target_os = "android")]
+    {
+        Box::new(FileSecureTokenStore::new(android_token_store_path(app_dir)))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app_dir;
         Box::new(OsSecureTokenStore::default())
     }
 }
@@ -435,6 +540,22 @@ pub async fn get_valid_id_token(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// Drops any cached ID token (keeping the refresh token intact) and fetches a
+/// fresh ID token from Firebase. Used when Firestore rejects a cached token
+/// with HTTP 401. Does not acquire the sync lock.
+pub async fn force_refresh_id_token(
+    config: &FirebaseConfig,
+    token_store: &dyn SecureTokenStore,
+) -> Result<(String, String), String> {
+    let mut session = token_store
+        .load_session()?
+        .ok_or_else(|| "Sign in to your AichiMochi account to use cloud sync.".to_string())?;
+    session.id_token = None;
+    session.id_token_expires_at = None;
+    token_store.save_session(&session)?;
+    get_valid_id_token(config, token_store).await
 }
 
 async fn refresh_session(
@@ -830,14 +951,31 @@ pub(crate) mod tests {
     #[test]
     fn file_store_round_trips_and_clears() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileSecureTokenStore::new(dir.path().join("nested/session.json"));
+        let path = android_token_store_path(dir.path());
+        let store = FileSecureTokenStore::new(path.clone());
         assert_eq!(store.load_session().unwrap(), None);
+
         let session = session_expiring_in(3600);
         store.save_session(&session).unwrap();
-        assert_eq!(store.load_session().unwrap(), Some(session));
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // A fresh instance (simulating process restart) reloads the persisted session.
+        let reloaded_store = FileSecureTokenStore::new(path.clone());
+        assert_eq!(reloaded_store.load_session().unwrap(), Some(session));
+
+        let mut updated = session_expiring_in(7200);
+        updated.refresh_token = "rotated-refresh".to_string();
+        reloaded_store.save_session(&updated).unwrap();
+        assert_eq!(store.load_session().unwrap(), Some(updated));
+
         store.clear_session().unwrap();
         store.clear_session().unwrap();
-        assert_eq!(store.load_session().unwrap(), None);
+        assert_eq!(reloaded_store.load_session().unwrap(), None);
+        assert!(!path.exists());
     }
 
     #[tokio::test]
@@ -857,5 +995,90 @@ pub(crate) mod tests {
         let store = MemoryTokenStore::signed_in("uid-1", "a@example.com");
         let (token, uid) = get_valid_id_token(&config, &store).await.unwrap();
         assert_eq!((token.as_str(), uid.as_str()), ("id-token", "uid-1"));
+    }
+
+    #[test]
+    fn persisted_keyring_session_stays_under_windows_limit_and_stays_backwards_compatible() {
+        let session = StoredAuthSession {
+            uid: "u".repeat(28),
+            email: format!("{}@example.com", "a".repeat(48)), // 60 chars total
+            refresh_token: "r".repeat(300),
+            id_token: Some("j".repeat(1200)),
+            id_token_expires_at: Some("2026-12-20T20:00:00+00:00".to_string()),
+            email_verified: true,
+        };
+        assert_eq!(session.email.len(), 60);
+
+        let persisted = serialize_persisted_session(&session).unwrap();
+        assert!(
+            persisted.len() < 1200,
+            "expected slim keyring JSON < 1200 chars, got {} chars",
+            persisted.len()
+        );
+        assert!(!persisted.contains("id_token"));
+
+        let loaded = deserialize_persisted_session(&persisted).unwrap();
+        assert_eq!(loaded.uid, session.uid);
+        assert_eq!(loaded.email, session.email);
+        assert_eq!(loaded.refresh_token, session.refresh_token);
+        assert_eq!(loaded.email_verified, session.email_verified);
+        assert_eq!(loaded.id_token, None);
+        assert_eq!(loaded.id_token_expires_at, None);
+
+        // Saving whatever load_session returned (with id_token: None) succeeds.
+        assert_eq!(serialize_persisted_session(&loaded).unwrap(), persisted);
+
+        // Legacy keyring payloads that still contained id_token/id_token_expires_at load cleanly.
+        let legacy_json = serde_json::to_string(&session).unwrap();
+        assert!(legacy_json.contains("id_token"));
+        assert_eq!(deserialize_persisted_session(&legacy_json).unwrap(), loaded);
+    }
+
+    #[tokio::test]
+    async fn slim_session_without_cached_id_token_refreshes_on_first_use() {
+        use axum::{routing::post, Json, Router};
+
+        let app = Router::new().route(
+            "/token",
+            post(|| async {
+                Json(json!({
+                    "id_token": "fresh-id-token",
+                    "refresh_token": "rotated-refresh-token",
+                    "expires_in": "3600",
+                    "user_id": "uid-slim"
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut config = FirebaseConfig::new("test-key", "demo-kechimochi");
+        config.token_base_url = format!("http://{addr}");
+
+        let store = MemoryTokenStore::default();
+        store
+            .save_session(&StoredAuthSession {
+                uid: "uid-slim".to_string(),
+                email: "slim@example.com".to_string(),
+                refresh_token: "initial-refresh-token".to_string(),
+                id_token: None,
+                id_token_expires_at: None,
+                email_verified: true,
+            })
+            .unwrap();
+
+        let (token, uid) = get_valid_id_token(&config, &store).await.unwrap();
+        assert_eq!(token, "fresh-id-token");
+        assert_eq!(uid, "uid-slim");
+
+        let saved = store.load_session().unwrap().unwrap();
+        assert_eq!(saved.id_token.as_deref(), Some("fresh-id-token"));
+        assert_eq!(saved.refresh_token, "rotated-refresh-token");
+        assert!(id_token_is_fresh(&saved));
+
+        server.abort();
     }
 }
