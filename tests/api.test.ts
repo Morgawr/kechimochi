@@ -231,8 +231,8 @@ describe('api.ts', () => {
   describe('sync functions', () => {
     it.each([
       ['getSyncStatus', () => api.getSyncStatus(), 'get_sync_status'],
-      ['connectGoogleDrive', () => api.connectGoogleDrive(), 'connect_google_drive'],
-      ['disconnectGoogleDrive', () => api.disconnectGoogleDrive(), 'disconnect_google_drive'],
+      ['getAuthSession', () => api.getAuthSession(), 'auth_get_session'],
+      ['signOut', () => api.signOut(), 'auth_sign_out'],
       ['listRemoteSyncProfiles', () => api.listRemoteSyncProfiles(), 'list_remote_sync_profiles'],
       ['createRemoteSyncProfile', () => api.createRemoteSyncProfile(), 'create_remote_sync_profile'],
       ['runSync', () => api.runSync(), 'run_sync'],
@@ -246,6 +246,10 @@ describe('api.ts', () => {
     });
 
     it.each([
+      ['signUp', () => api.signUp('user@example.com', 'secret123'), 'auth_sign_up', { email: 'user@example.com', password: 'secret123' }],
+      ['signIn', () => api.signIn('user@example.com', 'secret123'), 'auth_sign_in', { email: 'user@example.com', password: 'secret123' }],
+      ['sendPasswordReset', () => api.sendPasswordReset('user@example.com'), 'auth_send_password_reset', { email: 'user@example.com' }],
+      ['deleteAccount', () => api.deleteAccount('secret123'), 'auth_delete_account', { password: 'secret123' }],
       ['previewAttachRemoteSyncProfile', () => api.previewAttachRemoteSyncProfile('prof_123'), 'preview_attach_remote_sync_profile', { profileId: 'prof_123' }],
       ['attachRemoteSyncProfile', () => api.attachRemoteSyncProfile('prof_123'), 'attach_remote_sync_profile', { profileId: 'prof_123' }],
     ])('%s should call invoke with args', async (_label, fn, command, args) => {

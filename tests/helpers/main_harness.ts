@@ -12,6 +12,7 @@ type TimelinePageRequest = import('../../src/types').TimelinePageRequest;
 type ApiModule = typeof import('../../src/api');
 type ShowInitialSetupPrompt = typeof import('../../src/profile/modal').showInitialSetupPrompt;
 type ShowSyncEnablementWizard = typeof import('../../src/sync_modal').showSyncEnablementWizard;
+type ShowAuthModal = typeof import('../../src/auth_modal').showAuthModal;
 
 const defaultActivitySummary: ActivitySummary = {
     id: 0,
@@ -152,20 +153,36 @@ export function createMainApiMock() {
         saveLocalHttpApiConfig: vi.fn(() => Promise.resolve(defaultLocalHttpApiStatus)),
         getSyncStatus: vi.fn(() => Promise.resolve({
             state: 'connected_clean',
-            google_authenticated: true,
+            authenticated: true,
             sync_profile_id: 'prof_1',
             profile_name: 'Remote User',
-            google_account_email: 'sync@example.com',
+            account_email: 'sync@example.com',
             last_sync_at: '2026-04-03T00:00:00Z',
             device_name: 'Desktop',
             conflict_count: 0,
             backup_size_bytes: 0,
         })),
-        connectGoogleDrive: vi.fn(() => Promise.resolve({
+        getAuthSession: vi.fn(() => Promise.resolve({
             device_id: 'dev_1',
-            google_account_email: 'sync@example.com',
-            access_token_expires_at: null,
+            uid: 'uid_1',
+            email: 'sync@example.com',
+            email_verified: true,
         })),
+        signUp: vi.fn(() => Promise.resolve({
+            device_id: 'dev_1',
+            uid: 'uid_1',
+            email: 'sync@example.com',
+            email_verified: true,
+        })),
+        signIn: vi.fn(() => Promise.resolve({
+            device_id: 'dev_1',
+            uid: 'uid_1',
+            email: 'sync@example.com',
+            email_verified: true,
+        })),
+        sendPasswordReset: vi.fn(() => Promise.resolve()),
+        signOut: vi.fn(() => Promise.resolve()),
+        deleteAccount: vi.fn(() => Promise.resolve()),
         listRemoteSyncProfiles: vi.fn(() => Promise.resolve([])),
         previewAttachRemoteSyncProfile: vi.fn(() => Promise.resolve({
             profile_id: 'prof_1',
@@ -179,10 +196,10 @@ export function createMainApiMock() {
         attachRemoteSyncProfile: vi.fn(() => Promise.resolve({
             sync_status: {
                 state: 'connected_clean',
-                google_authenticated: true,
+                authenticated: true,
                 sync_profile_id: 'prof_1',
                 profile_name: 'Remote User',
-                google_account_email: 'sync@example.com',
+                account_email: 'sync@example.com',
                 last_sync_at: '2026-04-03T00:00:00Z',
                 device_name: 'Desktop',
                 conflict_count: 0,
@@ -196,10 +213,10 @@ export function createMainApiMock() {
         runSync: vi.fn(() => Promise.resolve({
             sync_status: {
                 state: 'connected_clean',
-                google_authenticated: true,
+                authenticated: true,
                 sync_profile_id: 'prof_1',
                 profile_name: 'Remote User',
-                google_account_email: 'sync@example.com',
+                account_email: 'sync@example.com',
                 last_sync_at: '2026-04-03T00:00:00Z',
                 device_name: 'Desktop',
                 conflict_count: 0,
@@ -228,6 +245,12 @@ export function createMainModalMock() {
         showJitenSearchModal: vi.fn(() => Promise.resolve(null)),
         showMediaCsvConflictModal: vi.fn(() => Promise.resolve(null)),
         showAddMilestoneModal: vi.fn(() => Promise.resolve(null)),
+        showAuthModal: vi.fn<ShowAuthModal>(() => Promise.resolve({
+            device_id: 'dev_1',
+            uid: 'uid_1',
+            email: 'sync@example.com',
+            email_verified: true,
+        })),
         showSyncEnablementWizard: vi.fn<ShowSyncEnablementWizard>(() => Promise.resolve(null)),
         showSyncAttachPreview: vi.fn(() => Promise.resolve(true)),
         showBlockingStatus: vi.fn(() => ({
@@ -296,20 +319,36 @@ export function resetMainApiMocks(mockedApi: ApiModule) {
     vi.mocked(mockedApi.saveLocalHttpApiConfig).mockResolvedValue(defaultLocalHttpApiStatus);
     vi.mocked(mockedApi.getSyncStatus).mockResolvedValue({
         state: 'connected_clean',
-        google_authenticated: true,
+        authenticated: true,
         sync_profile_id: 'prof_1',
         profile_name: 'Remote User',
-        google_account_email: 'sync@example.com',
+        account_email: 'sync@example.com',
         last_sync_at: '2026-04-03T00:00:00Z',
         device_name: 'Desktop',
         conflict_count: 0,
         backup_size_bytes: 0,
     });
-    vi.mocked(mockedApi.connectGoogleDrive).mockResolvedValue({
+    vi.mocked(mockedApi.getAuthSession).mockResolvedValue({
         device_id: 'dev_1',
-        google_account_email: 'sync@example.com',
-        access_token_expires_at: null,
+        uid: 'uid_1',
+        email: 'sync@example.com',
+        email_verified: true,
     });
+    vi.mocked(mockedApi.signUp).mockResolvedValue({
+        device_id: 'dev_1',
+        uid: 'uid_1',
+        email: 'sync@example.com',
+        email_verified: true,
+    });
+    vi.mocked(mockedApi.signIn).mockResolvedValue({
+        device_id: 'dev_1',
+        uid: 'uid_1',
+        email: 'sync@example.com',
+        email_verified: true,
+    });
+    vi.mocked(mockedApi.sendPasswordReset).mockResolvedValue();
+    vi.mocked(mockedApi.signOut).mockResolvedValue();
+    vi.mocked(mockedApi.deleteAccount).mockResolvedValue();
     vi.mocked(mockedApi.listRemoteSyncProfiles).mockResolvedValue([]);
     vi.mocked(mockedApi.previewAttachRemoteSyncProfile).mockResolvedValue({
         profile_id: 'prof_1',
@@ -323,10 +362,10 @@ export function resetMainApiMocks(mockedApi: ApiModule) {
     vi.mocked(mockedApi.attachRemoteSyncProfile).mockResolvedValue({
         sync_status: {
             state: 'connected_clean',
-            google_authenticated: true,
+            authenticated: true,
             sync_profile_id: 'prof_1',
             profile_name: 'Remote User',
-            google_account_email: 'sync@example.com',
+            account_email: 'sync@example.com',
             last_sync_at: '2026-04-03T00:00:00Z',
             device_name: 'Desktop',
             conflict_count: 0,
@@ -340,10 +379,10 @@ export function resetMainApiMocks(mockedApi: ApiModule) {
     vi.mocked(mockedApi.runSync).mockResolvedValue({
         sync_status: {
             state: 'connected_clean',
-            google_authenticated: true,
+            authenticated: true,
             sync_profile_id: 'prof_1',
             profile_name: 'Remote User',
-            google_account_email: 'sync@example.com',
+            account_email: 'sync@example.com',
             last_sync_at: '2026-04-03T00:00:00Z',
             device_name: 'Desktop',
             conflict_count: 0,
@@ -370,6 +409,12 @@ export function resetMainModalMocks(mockedModals: MainModalMock) {
     vi.mocked(mockedModals.showJitenSearchModal).mockResolvedValue(null);
     vi.mocked(mockedModals.showMediaCsvConflictModal).mockResolvedValue(null);
     vi.mocked(mockedModals.showAddMilestoneModal).mockResolvedValue(null);
+    vi.mocked(mockedModals.showAuthModal).mockResolvedValue({
+        device_id: 'dev_1',
+        uid: 'uid_1',
+        email: 'sync@example.com',
+        email_verified: true,
+    });
     vi.mocked(mockedModals.showSyncEnablementWizard).mockResolvedValue(null);
     vi.mocked(mockedModals.showSyncAttachPreview).mockResolvedValue(true);
     vi.mocked(mockedModals.showBlockingStatus).mockReturnValue({

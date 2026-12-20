@@ -524,8 +524,12 @@ describe('WebServices', () => {
     it('rejects cloud sync operations in web mode', async () => {
         const unsupportedCalls: Array<Promise<unknown>> = [
             services.getSyncStatus(),
-            services.connectGoogleDrive(),
-            services.disconnectGoogleDrive(),
+            services.getAuthSession(),
+            services.signUp('user@example.com', 'pass123'),
+            services.signIn('user@example.com', 'pass123'),
+            services.sendPasswordReset('user@example.com'),
+            services.signOut(),
+            services.deleteAccount('pass123'),
             services.listRemoteSyncProfiles(),
             services.previewAttachRemoteSyncProfile('profile_1'),
             services.createRemoteSyncProfile(),

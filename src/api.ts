@@ -26,7 +26,7 @@ export type {
   DashboardMedia,
   LibrarySnapshot,
   LibrarySnapshotRequest,
-  GoogleDriveAuthSession,
+  AuthSession,
   TimelineEventKind,
   TimelineEvent,
   TimelinePage,
@@ -79,7 +79,7 @@ import type {
   DashboardSnapshotRequest,
   LibrarySnapshot,
   LibrarySnapshotRequest,
-  GoogleDriveAuthSession,
+  AuthSession,
   TimelineEvent,
   TimelinePage,
   TimelinePageRequest,
@@ -177,8 +177,12 @@ export function getProfilePicture(): Promise<ProfilePicture | null> { return get
 export function deleteProfilePicture(): Promise<void> { return getServices().deleteProfilePicture(); }
 export function uploadProfilePicture(): Promise<ProfilePicture | null> { return getServices().pickAndUploadProfilePicture(); }
 export function getSyncStatus(): Promise<SyncStatus> { return getServices().getSyncStatus(); }
-export function connectGoogleDrive(): Promise<GoogleDriveAuthSession> { return getServices().connectGoogleDrive(); }
-export function disconnectGoogleDrive(): Promise<void> { return getServices().disconnectGoogleDrive(); }
+export function getAuthSession(): Promise<AuthSession | null> { return getServices().getAuthSession(); }
+export function signUp(email: string, password: string): Promise<AuthSession> { return getServices().signUp(email, password); }
+export function signIn(email: string, password: string): Promise<AuthSession> { return getServices().signIn(email, password); }
+export function sendPasswordReset(email: string): Promise<void> { return getServices().sendPasswordReset(email); }
+export function signOut(): Promise<void> { return getServices().signOut(); }
+export function deleteAccount(password: string): Promise<void> { return getServices().deleteAccount(password); }
 export function listRemoteSyncProfiles(): Promise<RemoteSyncProfileSummary[]> { return getServices().listRemoteSyncProfiles(); }
 export function previewAttachRemoteSyncProfile(profileId: string): Promise<SyncAttachPreview> {
   return getServices().previewAttachRemoteSyncProfile(profileId);

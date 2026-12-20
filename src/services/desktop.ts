@@ -42,7 +42,7 @@ import type {
     ProfilePicture,
     LocalHttpApiConfig,
     LocalHttpApiStatus,
-    GoogleDriveAuthSession,
+    AuthSession,
     RemoteSyncProfileSummary,
     SyncActionResult,
     SyncAttachPreview,
@@ -145,8 +145,12 @@ export class DesktopServices implements AppServices {
     getProfilePicture():                     Promise<ProfilePicture | null> { return invoke('get_profile_picture'); }
     deleteProfilePicture():                  Promise<void>            { return invoke('delete_profile_picture'); }
     getSyncStatus():                         Promise<SyncStatus>      { return invoke('get_sync_status'); }
-    connectGoogleDrive():                    Promise<GoogleDriveAuthSession> { return invoke('connect_google_drive'); }
-    disconnectGoogleDrive():                 Promise<void>            { return invoke('disconnect_google_drive'); }
+    getAuthSession():                        Promise<AuthSession | null> { return invoke('auth_get_session'); }
+    signUp(email: string, password: string): Promise<AuthSession>     { return invoke('auth_sign_up', { email, password }); }
+    signIn(email: string, password: string): Promise<AuthSession>     { return invoke('auth_sign_in', { email, password }); }
+    sendPasswordReset(email: string):        Promise<void>            { return invoke('auth_send_password_reset', { email }); }
+    signOut():                               Promise<void>            { return invoke('auth_sign_out'); }
+    deleteAccount(password: string):         Promise<void>            { return invoke('auth_delete_account', { password }); }
     listRemoteSyncProfiles():                Promise<RemoteSyncProfileSummary[]> { return invoke('list_remote_sync_profiles'); }
     previewAttachRemoteSyncProfile(profileId: string): Promise<SyncAttachPreview> {
         return invoke('preview_attach_remote_sync_profile', { profileId });

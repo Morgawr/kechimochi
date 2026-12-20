@@ -2,7 +2,7 @@ import type {
     Media,
     ActivityLog,
     ActivitySummary,
-    GoogleDriveAuthSession,
+    AuthSession,
     DailyHeatmap,
     DashboardHeatmapYearRequest,
     DashboardHeatmapYearResponse,
@@ -45,7 +45,7 @@ export type {
     Media,
     ActivityLog,
     ActivitySummary,
-    GoogleDriveAuthSession,
+    AuthSession,
     DailyHeatmap,
     DashboardHeatmapYearRequest,
     DashboardHeatmapYearResponse,
@@ -137,8 +137,12 @@ export interface AppServices {
 
     // ── Cloud sync operations ────────────────────────────────────────────────
     getSyncStatus(): Promise<SyncStatus>;
-    connectGoogleDrive(): Promise<GoogleDriveAuthSession>;
-    disconnectGoogleDrive(): Promise<void>;
+    getAuthSession(): Promise<AuthSession | null>;
+    signUp(email: string, password: string): Promise<AuthSession>;
+    signIn(email: string, password: string): Promise<AuthSession>;
+    sendPasswordReset(email: string): Promise<void>;
+    signOut(): Promise<void>;
+    deleteAccount(password: string): Promise<void>;
     listRemoteSyncProfiles(): Promise<RemoteSyncProfileSummary[]>;
     previewAttachRemoteSyncProfile(profileId: string): Promise<SyncAttachPreview>;
     createRemoteSyncProfile(): Promise<SyncActionResult>;

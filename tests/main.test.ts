@@ -95,6 +95,14 @@ vi.mock('../src/milestone_modal', async () => {
     };
 });
 
+vi.mock('../src/auth_modal', async () => {
+    const { getMainModalMock } = await import('./helpers/main_harness');
+    const mocks = getMainModalMock();
+    return {
+        showAuthModal: mocks.showAuthModal,
+    };
+});
+
 vi.mock('../src/sync_modal', async () => {
     const { getMainModalMock } = await import('./helpers/main_harness');
     const mocks = getMainModalMock();
@@ -115,10 +123,10 @@ vi.mock('../src/update/modal', async () => {
 
 const createSyncStatusMock = (overrides: Partial<Awaited<ReturnType<typeof api.getSyncStatus>>> = {}) => ({
     state: 'dirty' as const,
-    google_authenticated: true,
+    authenticated: true,
     sync_profile_id: 'prof_1',
     profile_name: 'Remote User',
-    google_account_email: 'sync@example.com',
+    account_email: 'sync@example.com',
     last_sync_at: '2026-04-03T00:00:00Z',
     device_name: 'Desktop',
     conflict_count: 0,
@@ -273,7 +281,7 @@ describe('main.ts initialization', () => {
 
         expect(document.getElementById('app')?.dataset.bootState).toBe('ready');
         expect(api.getSyncStatus).toHaveBeenCalled();
-        expect(api.connectGoogleDrive).not.toHaveBeenCalled();
+        expect(modals.showAuthModal).not.toHaveBeenCalled();
 
         status.resolve(createSyncStatusMock({ state: 'connected_clean' }));
         const button = document.getElementById('nav-sync-status-btn') as HTMLButtonElement;
@@ -353,7 +361,7 @@ describe('main.ts initialization', () => {
 
         vi.mocked(api.getSyncStatus).mockResolvedValue(createSyncStatusMock({
             state: 'connected_clean',
-            google_authenticated: false,
+            authenticated: false,
         }));
         globalThis.dispatchEvent(new Event(EVENTS.LOCAL_DATA_CHANGED));
 
@@ -363,7 +371,7 @@ describe('main.ts initialization', () => {
     it('opens the profile view from sync chrome when sync cannot run immediately', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(createSyncStatusMock({
             sync_profile_id: null,
-            google_authenticated: false,
+            authenticated: false,
             state: 'disconnected',
         }));
 
@@ -547,13 +555,13 @@ describe('main.ts initialization', () => {
         vi.mocked(modals.showInitialSetupPrompt)
             .mockResolvedValueOnce({ action: 'sync_remote' })
             .mockResolvedValueOnce({ action: 'create_local', profileName: 'fallback-user' });
-        vi.mocked(api.connectGoogleDrive).mockRejectedValueOnce(new Error('oauth failed'));
+        vi.mocked(api.listRemoteSyncProfiles).mockRejectedValueOnce(new Error('cloud load failed'));
 
         await bootApp();
 
         expect(modals.customAlert).toHaveBeenCalledWith(
             'Cloud Sync Error',
-            expect.stringContaining('oauth failed'),
+            expect.stringContaining('cloud load failed'),
         );
         expect(api.initializeUserDb).toHaveBeenCalledWith('fallback-user');
     });
@@ -583,10 +591,10 @@ describe('main.ts initialization', () => {
             return {
                 sync_status: {
                     state: 'connected_clean',
-                    google_authenticated: true,
+                    authenticated: true,
                     sync_profile_id: 'prof_1',
                     profile_name: 'Remote User',
-                    google_account_email: 'sync@example.com',
+                    account_email: 'sync@example.com',
                     last_sync_at: '2026-04-03T00:00:00Z',
                     device_name: 'Desktop',
                     conflict_count: 0,
@@ -602,11 +610,11 @@ describe('main.ts initialization', () => {
         await bootApp();
 
         expect(api.initializeUserDb).toHaveBeenCalledWith();
-        expect(api.connectGoogleDrive).toHaveBeenCalled();
+        expect(modals.showAuthModal).toHaveBeenCalled();
         expect(modals.showSyncEnablementWizard).toHaveBeenCalledWith(
             expect.any(Array),
             'sync@example.com',
-            { allowCreateNew: false, title: 'Import From Google Drive' },
+            { allowCreateNew: false, title: 'Import From Cloud' },
         );
         expect(api.previewAttachRemoteSyncProfile).toHaveBeenCalledWith('prof_1');
         expect(api.attachRemoteSyncProfile).toHaveBeenCalledWith('prof_1');

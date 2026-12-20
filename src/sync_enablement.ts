@@ -1,18 +1,15 @@
 import {
     attachRemoteSyncProfile,
-    connectGoogleDrive,
     listRemoteSyncProfiles,
     previewAttachRemoteSyncProfile,
     subscribeSyncProgress,
 } from './api';
+import { showAuthModal } from './auth_modal';
+import type { AuthModalOptions } from './auth_modal';
 import { customAlert, showBlockingStatus } from './modal_base';
 import { showSyncAttachPreview, showSyncEnablementWizard } from './sync_modal';
 import type { SyncEnablementWizardOptions } from './sync_modal';
-import type { GoogleDriveAuthSession, SyncAttachPreview, SyncProgressUpdate } from './types';
-
-export const ENABLE_SYNC_AUTH_TIMEOUT_MS = 60_000;
-export const ENABLE_SYNC_AUTH_TIMEOUT_ERROR =
-    'Google sign-in timed out before the app received the authorization result.';
+import type { SyncAttachPreview, SyncProgressUpdate } from './types';
 
 export type BlockingStatusRunner = <T>(
     title: string,
@@ -100,42 +97,30 @@ export async function runSyncProgressBlockingStatus<T>(
     }
 }
 
-export async function connectGoogleDriveForSync(
-    withBlockingStatus: BlockingStatusRunner,
-    promptText = 'Complete the Google sign-in flow to keep going.',
-): Promise<GoogleDriveAuthSession> {
-    return withBlockingStatus(
-        'Connecting to Google Drive',
-        promptText,
-        () => connectGoogleDrive(),
-        {
-            timeoutMs: ENABLE_SYNC_AUTH_TIMEOUT_MS,
-            timeoutMessage: ENABLE_SYNC_AUTH_TIMEOUT_ERROR,
-        },
-    );
-}
-
 export async function resolveSyncEnablementSelection(options: {
-    googleAuthenticated: boolean;
-    googleEmail?: string | null;
+    authenticated: boolean;
+    accountEmail?: string | null;
     withBlockingStatus: BlockingStatusRunner;
     wizardOptions?: SyncEnablementWizardOptions;
     onNoProfiles?: () => Promise<void>;
-    connectPromptText?: string;
+    authModalOptions?: AuthModalOptions;
 }): Promise<SyncEnablementSelection | null> {
-    let googleEmail = options.googleEmail || null;
+    let accountEmail = options.accountEmail || null;
 
-    if (!options.googleAuthenticated) {
-        const authSession = await connectGoogleDriveForSync(
-            options.withBlockingStatus,
-            options.connectPromptText,
-        );
-        googleEmail = authSession.google_account_email;
+    if (!options.authenticated) {
+        const authSession = await showAuthModal({
+            initialEmail: accountEmail,
+            ...options.authModalOptions,
+        });
+        if (!authSession) {
+            return null;
+        }
+        accountEmail = authSession.email;
     }
 
     const profiles = await options.withBlockingStatus(
         'Loading Cloud Profiles',
-        'Checking Google Drive for existing Kechimochi sync profiles...',
+        'Checking cloud sync for existing Kechimochi sync profiles...',
         () => listRemoteSyncProfiles(),
     );
 
@@ -147,7 +132,7 @@ export async function resolveSyncEnablementSelection(options: {
 
     const choice = await showSyncEnablementWizard(
         profiles,
-        googleEmail,
+        accountEmail,
         options.wizardOptions,
     );
     if (!choice) {
@@ -179,7 +164,7 @@ export async function resolveSyncEnablementSelection(options: {
 export async function showNoCloudProfilesFoundAlert(): Promise<void> {
     await customAlert(
         'No Cloud Profiles Found',
-        'This Google account does not have any existing Kechimochi sync profiles yet. Create a local profile instead.',
+        'This Kechimochi account does not have any existing sync profiles yet. Create a local profile instead.',
     );
 }
 

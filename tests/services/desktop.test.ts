@@ -8,7 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as tauriOpen, save as tauriSave } from '@tauri-apps/plugin-dialog';
 import {
     buildConnectedSyncStatus,
-    buildGoogleDriveAuthSession,
+    buildAuthSession,
     buildRemoteSyncProfileSummary,
     buildSyncActionResult,
     buildSyncAttachPreview,
@@ -224,7 +224,11 @@ describe('DesktopServices', () => {
     it('routes sync actions through invoke', async () => {
         vi.mocked(invoke)
             .mockResolvedValueOnce(buildSyncStatus())
-            .mockResolvedValueOnce(buildGoogleDriveAuthSession({ google_account_email: 'user@example.com' }))
+            .mockResolvedValueOnce(buildAuthSession({ email: 'user@example.com' }))
+            .mockResolvedValueOnce(buildAuthSession({ email: 'new@example.com' }))
+            .mockResolvedValueOnce(buildAuthSession({ email: 'user@example.com' }))
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(undefined)
             .mockResolvedValueOnce(undefined)
             .mockResolvedValueOnce([buildRemoteSyncProfileSummary({ profile_name: 'Desk', last_writer_device_id: 'dev_1' })])
             .mockResolvedValueOnce(buildSyncAttachPreview({
@@ -257,8 +261,12 @@ describe('DesktopServices', () => {
             }));
 
         await expect(services.getSyncStatus()).resolves.toMatchObject({ state: 'disconnected' });
-        await expect(services.connectGoogleDrive()).resolves.toMatchObject({ device_id: 'dev_1' });
-        await expect(services.disconnectGoogleDrive()).resolves.toBeUndefined();
+        await expect(services.getAuthSession()).resolves.toMatchObject({ device_id: 'dev_1', email: 'user@example.com' });
+        await expect(services.signUp('new@example.com', 'pass123')).resolves.toMatchObject({ email: 'new@example.com' });
+        await expect(services.signIn('user@example.com', 'pass123')).resolves.toMatchObject({ email: 'user@example.com' });
+        await expect(services.sendPasswordReset('user@example.com')).resolves.toBeUndefined();
+        await expect(services.signOut()).resolves.toBeUndefined();
+        await expect(services.deleteAccount('pass123')).resolves.toBeUndefined();
         await expect(services.listRemoteSyncProfiles()).resolves.toHaveLength(1);
         await expect(services.previewAttachRemoteSyncProfile('prof_1')).resolves.toMatchObject({ conflict_count: 1 });
         await expect(services.createRemoteSyncProfile()).resolves.toMatchObject({ published_snapshot_id: 'snap_2' });
@@ -274,17 +282,21 @@ describe('DesktopServices', () => {
         });
 
         expect(invoke).toHaveBeenNthCalledWith(1, 'get_sync_status');
-        expect(invoke).toHaveBeenNthCalledWith(2, 'connect_google_drive');
-        expect(invoke).toHaveBeenNthCalledWith(3, 'disconnect_google_drive');
-        expect(invoke).toHaveBeenNthCalledWith(4, 'list_remote_sync_profiles');
-        expect(invoke).toHaveBeenNthCalledWith(5, 'preview_attach_remote_sync_profile', { profileId: 'prof_1' });
-        expect(invoke).toHaveBeenNthCalledWith(6, 'create_remote_sync_profile');
-        expect(invoke).toHaveBeenNthCalledWith(7, 'attach_remote_sync_profile', { profileId: 'prof_1' });
-        expect(invoke).toHaveBeenNthCalledWith(8, 'run_sync');
-        expect(invoke).toHaveBeenNthCalledWith(9, 'replace_local_from_remote');
-        expect(invoke).toHaveBeenNthCalledWith(10, 'force_publish_local_as_remote');
-        expect(invoke).toHaveBeenNthCalledWith(11, 'get_sync_conflicts');
-        expect(invoke).toHaveBeenNthCalledWith(12, 'resolve_sync_conflict', {
+        expect(invoke).toHaveBeenNthCalledWith(2, 'auth_get_session');
+        expect(invoke).toHaveBeenNthCalledWith(3, 'auth_sign_up', { email: 'new@example.com', password: 'pass123' });
+        expect(invoke).toHaveBeenNthCalledWith(4, 'auth_sign_in', { email: 'user@example.com', password: 'pass123' });
+        expect(invoke).toHaveBeenNthCalledWith(5, 'auth_send_password_reset', { email: 'user@example.com' });
+        expect(invoke).toHaveBeenNthCalledWith(6, 'auth_sign_out');
+        expect(invoke).toHaveBeenNthCalledWith(7, 'auth_delete_account', { password: 'pass123' });
+        expect(invoke).toHaveBeenNthCalledWith(8, 'list_remote_sync_profiles');
+        expect(invoke).toHaveBeenNthCalledWith(9, 'preview_attach_remote_sync_profile', { profileId: 'prof_1' });
+        expect(invoke).toHaveBeenNthCalledWith(10, 'create_remote_sync_profile');
+        expect(invoke).toHaveBeenNthCalledWith(11, 'attach_remote_sync_profile', { profileId: 'prof_1' });
+        expect(invoke).toHaveBeenNthCalledWith(12, 'run_sync');
+        expect(invoke).toHaveBeenNthCalledWith(13, 'replace_local_from_remote');
+        expect(invoke).toHaveBeenNthCalledWith(14, 'force_publish_local_as_remote');
+        expect(invoke).toHaveBeenNthCalledWith(15, 'get_sync_conflicts');
+        expect(invoke).toHaveBeenNthCalledWith(16, 'resolve_sync_conflict', {
             conflictIndex: 0,
             conflictToken: 'conflict_0',
             resolution: { kind: 'media_field', side: 'local' },
@@ -366,13 +378,13 @@ describe('DesktopServices', () => {
         expect(new DesktopServices().supportsWindowControls()).toBe(false);
     });
 
-    it('uses the Android native Google auth plugin before completing sign-in', async () => {
+    it('invokes auth_sign_in on Android runtimes', async () => {
         vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 8) Tauri/2.0' });
-        vi.mocked(invoke).mockResolvedValueOnce(buildGoogleDriveAuthSession({ google_account_email: null }));
+        vi.mocked(invoke).mockResolvedValueOnce(buildAuthSession());
 
-        await expect(new DesktopServices().connectGoogleDrive()).resolves.toMatchObject({ device_id: 'dev_1' });
+        await expect(new DesktopServices().signIn('sync@example.com', 'pass123')).resolves.toMatchObject({ device_id: 'dev_1' });
 
-        expect(invoke).toHaveBeenCalledWith('connect_google_drive');
+        expect(invoke).toHaveBeenCalledWith('auth_sign_in', { email: 'sync@example.com', password: 'pass123' });
     });
 
     it('loads timeline events through invoke', async () => {

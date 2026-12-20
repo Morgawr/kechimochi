@@ -7,5 +7,7 @@ export { showAddMediaModal, showImportMergeModal, showJitenSearchModal, showMedi
 export { showActivityCsvConflictModal, showExportCsvModal, showLogActivityModal } from './activity_modal';
 export { showAddMilestoneModal } from './milestone_modal';
 export { showAvailableUpdateModal, showInstalledUpdateModal } from './update/modal';
+export { showAuthModal } from './auth_modal';
+export type { AuthModalMode, AuthModalOptions } from './auth_modal';
 export { showSyncAttachPreview, showSyncEnablementWizard } from './sync_modal';
 export type { SyncEnablementChoice, SyncEnablementWizardOptions } from './sync_modal';

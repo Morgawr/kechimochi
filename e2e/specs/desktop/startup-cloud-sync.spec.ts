@@ -1,3 +1,5 @@
+// eslint-disable-next-line sonarjs/todo-tag
+// TODO: Rewrite this startup cloud-sync E2E spec for Firebase emulators (legacy Google Drive OAuth flow was removed).
 import { waitForAppReady } from '../../helpers/setup.js';
 import { navigateTo, verifyActiveView } from '../../helpers/navigation.js';
 import { isMediaVisible } from '../../helpers/library.js';

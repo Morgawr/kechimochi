@@ -70,14 +70,14 @@ function buildAttachPreviewStats(preview: SyncAttachPreview): Array<{
 
 export async function showSyncEnablementWizard(
     profiles: RemoteSyncProfileSummary[],
-    googleEmail?: string | null,
+    accountEmail?: string | null,
     options?: SyncEnablementWizardOptions,
 ): Promise<SyncEnablementChoice | null> {
     return new Promise((resolve) => {
         const { overlay, cleanup, dismiss } = createCancelableOverlay(() => resolve(null));
         const selectedProfileId = profiles[0]?.profile_id ?? null;
         const allowCreateNew = options?.allowCreateNew ?? true;
-        const title = options?.title ?? (allowCreateNew ? 'Enable Cloud Sync' : 'Import From Google Drive');
+        const title = options?.title ?? (allowCreateNew ? 'Enable Cloud Sync' : 'Import From Cloud');
         const hasProfiles = profiles.length > 0;
         let description = 'No existing Kechimochi sync profiles were found for this account yet.';
         if (!hasProfiles && allowCreateNew) {
@@ -92,9 +92,9 @@ export async function showSyncEnablementWizard(
             <div class="modal-content" style="max-width: 760px; width: min(92vw, 760px); max-height: 85vh; display: flex; flex-direction: column;">
                 <h3 style="margin-bottom: 0.5rem;">${escapeHTML(title)}</h3>
                 <p style="margin: 0; color: var(--text-secondary);">
-                    ${googleEmail
-                        ? `Signed in as <strong style="color: var(--text-primary);">${escapeHTML(googleEmail)}</strong>.`
-                        : 'Choose how this device should connect to Google Drive.'}
+                    ${accountEmail
+                        ? `Signed in as <strong style="color: var(--text-primary);">${escapeHTML(accountEmail)}</strong>.`
+                        : 'Choose how this device should connect to cloud sync.'}
                 </p>
                 <p style="margin: 0.75rem 0 0; color: var(--text-secondary); font-size: 0.92rem;">
                     ${description}
@@ -119,7 +119,7 @@ export async function showSyncEnablementWizard(
                         `).join('')}
                     </div>`
                     : `<div style="margin-top: 1.25rem; padding: 1rem 1.1rem; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--info) 28%, transparent); background: color-mix(in srgb, var(--info) 7%, transparent); color: var(--text-primary);">
-                        This will upload your current local state as the first remote snapshot for this Google account.
+                        This will upload your current local state as the first remote snapshot for this Kechimochi account.
                     </div>`}
                 <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; flex-wrap: wrap;">
                     <button class="btn btn-ghost" id="sync-enable-cancel">${allowCreateNew ? 'Cancel' : 'Back'}</button>

@@ -1,3 +1,5 @@
+// eslint-disable-next-line sonarjs/todo-tag
+// TODO: Rewrite this cloud-sync E2E spec for Firebase emulators (legacy Google Drive OAuth flow was removed).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

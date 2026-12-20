@@ -7,8 +7,8 @@ import type { SyncConflictMediaAggregate } from '../../src/types';
 import { STORAGE_KEYS, SETTING_KEYS, CONTENT_TYPES, TRACKING_STATUSES } from '../../src/constants';
 import { Logger } from '../../src/logger';
 import {
+    buildAuthSession,
     buildConnectedSyncStatus,
-    buildGoogleDriveAuthSession,
     buildRemoteSyncProfileSummary,
     buildSyncActionResult,
     buildSyncAttachPreview,
@@ -21,8 +21,12 @@ vi.mock('../../src/api', () => ({
     getProfilePicture: vi.fn(() => Promise.resolve(null)),
     uploadProfilePicture: vi.fn(),
     getSyncStatus: vi.fn(),
-    connectGoogleDrive: vi.fn(),
-    disconnectGoogleDrive: vi.fn(),
+    getAuthSession: vi.fn(),
+    signUp: vi.fn(),
+    signIn: vi.fn(),
+    sendPasswordReset: vi.fn(),
+    signOut: vi.fn(),
+    deleteAccount: vi.fn(),
     listRemoteSyncProfiles: vi.fn(),
     previewAttachRemoteSyncProfile: vi.fn(),
     createRemoteSyncProfile: vi.fn(),
@@ -91,6 +95,10 @@ vi.mock('../../src/media/modal', () => ({
     showMediaCsvConflictModal: vi.fn(),
 }));
 
+vi.mock('../../src/auth_modal', () => ({
+    showAuthModal: vi.fn(),
+}));
+
 vi.mock('../../src/sync_modal', () => ({
     showSyncEnablementWizard: vi.fn(),
     showSyncAttachPreview: vi.fn(),
@@ -99,8 +107,9 @@ vi.mock('../../src/sync_modal', () => ({
 import * as modalBase from '../../src/modal_base';
 import * as activityModal from '../../src/activity_modal';
 import * as mediaModal from '../../src/media/modal';
+import * as authModal from '../../src/auth_modal';
 import * as syncModal from '../../src/sync_modal';
-const modals = { ...modalBase, ...activityModal, ...mediaModal, ...syncModal };
+const modals = { ...modalBase, ...activityModal, ...mediaModal, ...authModal, ...syncModal };
 
 function mockStandardProfileLoad(options?: {
     appVersion?: string;
@@ -220,7 +229,9 @@ describe('ProfileView', () => {
         vi.mocked(api.exportFullBackup).mockResolvedValue(false);
         vi.mocked(api.importFullBackup).mockResolvedValue(null);
         vi.mocked(api.clearSyncBackups).mockResolvedValue();
-        vi.mocked(api.disconnectGoogleDrive).mockResolvedValue();
+        vi.mocked(api.signOut).mockResolvedValue();
+        vi.mocked(api.deleteAccount).mockResolvedValue();
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
         vi.mocked(api.wipeEverything).mockResolvedValue();
         vi.mocked(api.getLocalHttpApiStatus).mockResolvedValue({
             supported: true,
@@ -378,7 +389,7 @@ describe('ProfileView', () => {
         vi.mocked(api.getSyncStatus)
             .mockResolvedValueOnce(buildSyncStatus())
             .mockResolvedValueOnce(buildConnectedSyncStatus());
-        vi.mocked(api.connectGoogleDrive).mockResolvedValue(buildGoogleDriveAuthSession());
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
         vi.mocked(api.listRemoteSyncProfiles).mockResolvedValue([]);
         vi.mocked(modals.showSyncEnablementWizard).mockResolvedValue({ action: 'create_new' });
         vi.mocked(api.createRemoteSyncProfile).mockResolvedValue(buildSyncActionResult({
@@ -393,31 +404,31 @@ describe('ProfileView', () => {
         (container.querySelector('#profile-btn-enable-sync') as HTMLButtonElement).click();
 
         await vi.waitFor(() => expect(api.createRemoteSyncProfile).toHaveBeenCalled());
-        expect(api.connectGoogleDrive).toHaveBeenCalled();
+        expect(modals.showAuthModal).toHaveBeenCalled();
         expect(api.listRemoteSyncProfiles).toHaveBeenCalled();
         expect(api.subscribeSyncProgress).toHaveBeenCalled();
         expect(modals.showSyncEnablementWizard).toHaveBeenCalledWith([], 'sync@example.com', undefined);
         expect(modals.customAlert).toHaveBeenCalledWith('Cloud Sync Enabled', expect.stringContaining('Cloud Sync is now enabled'));
     });
 
-    it('should offer reconnect when a sync profile is attached but Google auth is missing', async () => {
+    it('should offer sign-in when a sync profile is attached but account auth is missing', async () => {
         vi.mocked(api.getSyncStatus)
-            .mockResolvedValueOnce(buildConnectedSyncStatus({ google_authenticated: false }))
+            .mockResolvedValueOnce(buildConnectedSyncStatus({ authenticated: false }))
             .mockResolvedValueOnce(buildConnectedSyncStatus());
-        vi.mocked(api.connectGoogleDrive).mockResolvedValue(buildGoogleDriveAuthSession());
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
 
         const view = new ProfileView(container);
         view.render();
 
         await vi.waitFor(() => expect(container.querySelector('#profile-btn-reconnect-sync')).not.toBeNull());
-        expect(container.textContent).toContain('Reconnect Needed');
-        expect(container.textContent).toContain('needs to be reconnected');
+        expect(container.textContent).toContain('Sign In Needed');
+        expect(container.textContent).toContain('need to sign in');
 
         (container.querySelector('#profile-btn-reconnect-sync') as HTMLButtonElement).click();
 
-        await vi.waitFor(() => expect(api.connectGoogleDrive).toHaveBeenCalled());
+        await vi.waitFor(() => expect(modals.showAuthModal).toHaveBeenCalled());
         await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
-            'Google Drive Reconnected',
+            'Signed In',
             expect.stringContaining('sync again now')
         ));
     });
@@ -425,8 +436,8 @@ describe('ProfileView', () => {
     it('should subscribe to sync progress while attaching an existing cloud profile', async () => {
         vi.mocked(api.getSyncStatus)
             .mockResolvedValueOnce(buildSyncStatus({
-                google_authenticated: true,
-                google_account_email: 'sync@example.com',
+                authenticated: true,
+                account_email: 'sync@example.com',
             }))
             .mockResolvedValueOnce(buildConnectedSyncStatus());
         vi.mocked(api.listRemoteSyncProfiles).mockResolvedValue([buildRemoteSyncProfileSummary()]);
@@ -481,7 +492,7 @@ describe('ProfileView', () => {
     it('should simplify sync card details and hide generic device placeholders', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildConnectedSyncStatus({
             state: 'dirty',
-            google_account_email: null,
+            account_email: null,
             device_name: 'Device',
         }));
 
@@ -492,7 +503,7 @@ describe('ProfileView', () => {
 
         expect(container.textContent).toContain('Unsynced Changes');
         expect(container.textContent).not.toContain('Unsynced local changes');
-        expect(container.textContent).not.toContain('Google account');
+        expect(container.textContent).not.toContain('Kechimochi account');
         expect(container.textContent).not.toContain('Device name');
         expect(container.textContent).not.toContain('Current installation');
         expect(container.querySelector('#profile-btn-replace-local-from-remote')).toBeNull();
@@ -552,47 +563,31 @@ describe('ProfileView', () => {
         );
     });
 
-    it('should show a setup message when Google OAuth is not configured', async () => {
-        vi.mocked(api.connectGoogleDrive).mockRejectedValue(
-            new Error('Google Drive sync is not configured for this build. Provide KECHIMOCHI_GOOGLE_CLIENT_ID and KECHIMOCHI_GOOGLE_CLIENT_SECRET in a private .env.local or release build environment before building the desktop app.')
+    it('should show a setup message when cloud sync is not configured', async () => {
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
+        vi.mocked(api.listRemoteSyncProfiles).mockRejectedValue(
+            new Error('Cloud sync is not configured in this build (missing Firebase API key or project id).')
         );
 
         await renderAndClickEnableSync(container);
         await expectLatestAlert('Cloud Sync Setup Needed', 'missing required authentication settings');
     });
 
-    it('should show a specific message when the configured Google OAuth client requires a secret', async () => {
-        vi.mocked(api.connectGoogleDrive).mockRejectedValue(
-            new Error('Server returned error response: invalid_request: client_secret is missing.')
-        );
+    it('should cancel enable sync cleanly when the login modal is dismissed', async () => {
+        vi.mocked(modals.showAuthModal).mockResolvedValue(null);
 
         await renderAndClickEnableSync(container);
-        await expectLatestAlert('Cloud Sync OAuth Config Error', 'missing part of its authentication setup');
-    });
-
-    it('should time out the enable sync browser handoff and close the blocking modal', async () => {
-        vi.useFakeTimers();
-        const close = vi.fn();
-        vi.mocked(modals.showBlockingStatus).mockReturnValue({ close });
-        vi.mocked(api.connectGoogleDrive).mockImplementation(
-            () => new Promise(() => undefined)
-        );
-
-        await renderAndClickEnableSync(container);
-
-        await vi.advanceTimersByTimeAsync(60_000);
-
-        await expectLatestAlert('Google Sign-In Timed Out', 'try Enable Sync again');
-        expect(close).toHaveBeenCalled();
-        vi.useRealTimers();
+        await vi.waitFor(() => expect(modals.showAuthModal).toHaveBeenCalled());
+        expect(api.listRemoteSyncProfiles).not.toHaveBeenCalled();
+        expect(modals.customAlert).not.toHaveBeenCalled();
     });
 
     it('should show a specific timeout message when creating a cloud profile stalls', async () => {
-        vi.mocked(api.connectGoogleDrive).mockResolvedValue(buildGoogleDriveAuthSession());
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
         vi.mocked(api.listRemoteSyncProfiles).mockResolvedValue([]);
         vi.mocked(modals.showSyncEnablementWizard).mockResolvedValue({ action: 'create_new' });
         vi.mocked(api.createRemoteSyncProfile).mockRejectedValue(
-            new Error('Google Drive request timed out. Please try again.')
+            new Error('Cloud sync request timed out. Please try again.')
         );
 
         await renderAndClickEnableSync(container);
@@ -600,7 +595,8 @@ describe('ProfileView', () => {
     });
 
     it('should show a busy message when a previous sync attempt still holds the lock', async () => {
-        vi.mocked(api.connectGoogleDrive).mockRejectedValue(
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
+        vi.mocked(api.listRemoteSyncProfiles).mockRejectedValue(
             new Error('Another sync operation is already in progress')
         );
 
@@ -1289,7 +1285,7 @@ describe('ProfileView', () => {
                 sync_status: { state: 'dirty' },
                 lost_race: true,
             }))
-            .mockRejectedValueOnce(new Error('Google Drive is not authenticated'));
+            .mockRejectedValueOnce(new Error('You are not signed in.'));
 
         const view = new ProfileView(container);
         view.render();
@@ -1311,8 +1307,8 @@ describe('ProfileView', () => {
 
         runButton().click();
         await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
-            'Google Drive Reconnect Needed',
-            expect.stringContaining('no longer authenticated'),
+            'Sign In Needed',
+            expect.stringContaining('no longer signed in'),
         ));
     });
 
@@ -1352,37 +1348,84 @@ describe('ProfileView', () => {
         ));
     });
 
-    it('disconnects cloud sync and handles cancellation and errors', async () => {
+    it('signs out of cloud sync and handles cancellation and errors', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildConnectedSyncStatus());
         vi.mocked(modals.customConfirm)
             .mockResolvedValueOnce(false)
             .mockResolvedValueOnce(true)
             .mockResolvedValueOnce(true);
-        vi.mocked(api.disconnectGoogleDrive)
+        vi.mocked(api.signOut)
             .mockResolvedValueOnce()
-            .mockRejectedValueOnce(new Error('disconnect failed'));
+            .mockRejectedValueOnce(new Error('sign out failed'));
 
         const view = new ProfileView(container);
         view.render();
 
-        await vi.waitFor(() => expect(container.querySelector('#profile-btn-disconnect-sync')).not.toBeNull());
-        const disconnectButton = () => container.querySelector('#profile-btn-disconnect-sync') as HTMLButtonElement;
+        await vi.waitFor(() => expect(container.querySelector('#profile-btn-sign-out')).not.toBeNull());
+        const signOutButton = () => container.querySelector('#profile-btn-sign-out') as HTMLButtonElement;
 
-        disconnectButton().click();
+        signOutButton().click();
         await new Promise(resolve => setTimeout(resolve, 0));
-        expect(api.disconnectGoogleDrive).not.toHaveBeenCalled();
+        expect(api.signOut).not.toHaveBeenCalled();
 
-        disconnectButton().click();
-        await vi.waitFor(() => expect(api.disconnectGoogleDrive).toHaveBeenCalledTimes(1));
+        signOutButton().click();
+        await vi.waitFor(() => expect(api.signOut).toHaveBeenCalledTimes(1));
         await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
-            'Cloud Sync Disconnected',
-            expect.stringContaining('disconnected from this device'),
+            'Signed Out',
+            expect.stringContaining('signed out on this device'),
         ));
 
-        disconnectButton().click();
+        signOutButton().click();
         await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
             'Cloud Sync Error',
-            expect.stringContaining('disconnect failed'),
+            expect.stringContaining('sign out failed'),
+        ));
+    });
+
+    it('deletes account after confirmation and password prompt, and handles cancellations and errors', async () => {
+        vi.mocked(api.getSyncStatus).mockResolvedValue(buildConnectedSyncStatus());
+        vi.mocked(modals.customConfirm)
+            .mockResolvedValueOnce(false)
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(true);
+        vi.mocked(modals.customPrompt)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce('my-password')
+            .mockResolvedValueOnce('wrong-password');
+        vi.mocked(api.deleteAccount)
+            .mockResolvedValueOnce()
+            .mockRejectedValueOnce(new Error('Incorrect password.'));
+
+        const view = new ProfileView(container);
+        view.render();
+
+        await vi.waitFor(() => expect(container.querySelector('#profile-btn-delete-account')).not.toBeNull());
+        const deleteButton = () => container.querySelector('#profile-btn-delete-account') as HTMLButtonElement;
+
+        // Cancel on confirmation
+        deleteButton().click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(api.deleteAccount).not.toHaveBeenCalled();
+
+        // Cancel on password prompt
+        deleteButton().click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(api.deleteAccount).not.toHaveBeenCalled();
+
+        // Succeed
+        deleteButton().click();
+        await vi.waitFor(() => expect(api.deleteAccount).toHaveBeenCalledWith('my-password'));
+        await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
+            'Account Deleted',
+            expect.stringContaining('permanently deleted'),
+        ));
+
+        // Failure
+        deleteButton().click();
+        await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
+            'Delete Account Error',
+            expect.stringContaining('Incorrect password.'),
         ));
     });
 
@@ -1542,26 +1585,26 @@ describe('ProfileView', () => {
         expect(container.textContent).toContain('not-a-date');
     });
 
-    it('disconnects a Google account that is not attached to a sync profile', async () => {
+    it('signs out a Kechimochi account that is not attached to a sync profile', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildSyncStatus({
-            google_authenticated: true,
-            google_account_email: 'sync@example.com',
+            authenticated: true,
+            account_email: 'sync@example.com',
         }));
         vi.mocked(modals.customConfirm).mockResolvedValue(true);
 
         const view = new ProfileView(container);
         view.render();
 
-        await vi.waitFor(() => expect(container.querySelector('#profile-btn-disconnect-sync')).not.toBeNull());
-        (container.querySelector('#profile-btn-disconnect-sync') as HTMLButtonElement).click();
+        await vi.waitFor(() => expect(container.querySelector('#profile-btn-sign-out')).not.toBeNull());
+        (container.querySelector('#profile-btn-sign-out') as HTMLButtonElement).click();
 
         await vi.waitFor(() => expect(modals.customConfirm).toHaveBeenCalledWith(
-            'Disconnect Cloud Sync',
-            'Disconnecting will remove the saved Google account from this device.',
+            'Sign Out',
+            'Signing out will remove the saved Kechimochi account session from this device.',
             'btn-danger',
-            'Disconnect',
+            'Sign out',
         ));
-        await vi.waitFor(() => expect(api.disconnectGoogleDrive).toHaveBeenCalled());
+        await vi.waitFor(() => expect(api.signOut).toHaveBeenCalled());
     });
 
     it('handles successful import and export actions', async () => {
@@ -1675,7 +1718,7 @@ describe('ProfileView', () => {
     });
 
     it('covers sync enablement cancellations, attach notes, and generic errors', async () => {
-        vi.mocked(api.connectGoogleDrive).mockResolvedValue(buildGoogleDriveAuthSession());
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
         vi.mocked(api.listRemoteSyncProfiles).mockResolvedValue([buildRemoteSyncProfileSummary()]);
         vi.mocked(modals.showSyncEnablementWizard)
             .mockResolvedValueOnce(null)
@@ -1717,7 +1760,7 @@ describe('ProfileView', () => {
             expect.stringContaining('2 conflicts need review'),
         ));
 
-        vi.mocked(api.connectGoogleDrive).mockRejectedValueOnce('plain failure');
+        vi.mocked(api.listRemoteSyncProfiles).mockRejectedValueOnce('plain failure');
         enableButton().click();
         await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
             'Cloud Sync Error',
@@ -1746,9 +1789,9 @@ describe('ProfileView', () => {
 
     it('handles reconnect and sync error branches from configured sync actions', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildConnectedSyncStatus({
-            google_authenticated: false,
+            authenticated: false,
         }));
-        vi.mocked(api.connectGoogleDrive).mockRejectedValueOnce(new Error('reconnect failed'));
+        vi.mocked(modals.showAuthModal).mockRejectedValueOnce(new Error('reconnect failed'));
 
         const view = new ProfileView(container);
         view.render();
@@ -1775,11 +1818,11 @@ describe('ProfileView', () => {
         ));
     });
 
-    it('reconnects before shell sync and reports dirty sync completion notes', async () => {
+    it('signs in before shell sync and reports dirty sync completion notes', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildConnectedSyncStatus({
-            google_authenticated: false,
+            authenticated: false,
         }));
-        vi.mocked(api.connectGoogleDrive).mockResolvedValue(buildGoogleDriveAuthSession());
+        vi.mocked(modals.showAuthModal).mockResolvedValue(buildAuthSession());
         vi.mocked(api.runSync).mockResolvedValue(buildSyncActionResult({
             sync_status: { state: 'dirty' },
         }));
@@ -1788,7 +1831,7 @@ describe('ProfileView', () => {
 
         await view.runSyncNowFromShell();
 
-        expect(api.connectGoogleDrive).toHaveBeenCalled();
+        expect(modals.showAuthModal).toHaveBeenCalled();
         await vi.waitFor(() => expect(modals.customAlert).toHaveBeenCalledWith(
             'Sync Complete',
             expect.stringContaining('Local changes remain on this device'),
