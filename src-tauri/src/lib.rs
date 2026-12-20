@@ -16,6 +16,7 @@ pub mod sync_cover_blobs;
 pub mod sync_drive;
 pub mod sync_merge;
 pub mod sync_orchestrator;
+pub mod sync_remote;
 pub mod sync_snapshot;
 pub mod sync_state;
 pub mod timeline_data;

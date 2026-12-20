@@ -15,11 +15,11 @@ use tokio::io::AsyncReadExt;
 use crate::backup;
 use crate::db;
 use crate::sync_auth::{self, GoogleOAuthClientConfig, SecureTokenStore};
-use crate::sync_drive::{
-    self, DriveTransport, GoogleDriveClient, RemoteManifestFile, RemoteSyncManifest,
-    MAX_SYNC_COVER_BLOB_BYTES,
-};
+use crate::sync_drive::{self, GoogleDriveClient};
 use crate::sync_merge::{self, MergeSide, SyncConflict};
+use crate::sync_remote::{
+    RemoteManifestFile, RemoteSyncManifest, RemoteSyncStore, MAX_SYNC_COVER_BLOB_BYTES,
+};
 use crate::sync_snapshot::{
     self, SnapshotBuildOptions, SnapshotMediaAggregate, SnapshotTombstone, SyncSnapshot,
 };
@@ -408,8 +408,8 @@ pub async fn resolve_sync_conflict(
     .await
 }
 
-async fn list_remote_sync_profiles_with_client<T: DriveTransport>(
-    client: &GoogleDriveClient<T>,
+async fn list_remote_sync_profiles_with_client<S: RemoteSyncStore>(
+    client: &S,
     token_store: &dyn SecureTokenStore,
 ) -> Result<Vec<RemoteSyncProfileSummary>, String> {
     Ok(client
@@ -427,10 +427,10 @@ async fn list_remote_sync_profiles_with_client<T: DriveTransport>(
         .collect())
 }
 
-async fn create_remote_sync_profile_with_client<T: DriveTransport>(
+async fn create_remote_sync_profile_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     device_name_override: Option<String>,
     progress: Option<&SyncProgressReporter>,
@@ -572,10 +572,10 @@ async fn create_remote_sync_profile_with_client<T: DriveTransport>(
     )
 }
 
-async fn attach_remote_sync_profile_with_client<T: DriveTransport>(
+async fn attach_remote_sync_profile_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
     device_name_override: Option<String>,
@@ -722,10 +722,10 @@ async fn attach_remote_sync_profile_with_client<T: DriveTransport>(
     })
 }
 
-async fn preview_attach_remote_sync_profile_with_client<T: DriveTransport>(
+async fn preview_attach_remote_sync_profile_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
 ) -> Result<AttachPreviewResult, String> {
@@ -786,10 +786,10 @@ fn is_pristine_attach_shell(snapshot: &SyncSnapshot) -> bool {
         && snapshot.tombstones.is_empty()
 }
 
-async fn run_sync_with_client<T: DriveTransport>(
+async fn run_sync_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
@@ -834,10 +834,10 @@ async fn run_sync_with_client<T: DriveTransport>(
     result
 }
 
-async fn replace_local_from_remote_with_client<T: DriveTransport>(
+async fn replace_local_from_remote_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
@@ -880,10 +880,10 @@ async fn replace_local_from_remote_with_client<T: DriveTransport>(
     result
 }
 
-async fn force_publish_local_as_remote_with_client<T: DriveTransport>(
+async fn force_publish_local_as_remote_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     progress: Option<&SyncProgressReporter>,
 ) -> Result<SyncActionResult, String> {
@@ -928,10 +928,10 @@ async fn force_publish_local_as_remote_with_client<T: DriveTransport>(
     result
 }
 
-async fn run_sync_inner<T: DriveTransport>(
+async fn run_sync_inner<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     config: &SyncConfig,
     progress: Option<&SyncProgressReporter>,
@@ -1174,10 +1174,10 @@ async fn run_sync_inner<T: DriveTransport>(
     })
 }
 
-async fn replace_local_from_remote_inner<T: DriveTransport>(
+async fn replace_local_from_remote_inner<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     config: &SyncConfig,
     progress: Option<&SyncProgressReporter>,
@@ -1281,10 +1281,10 @@ async fn replace_local_from_remote_inner<T: DriveTransport>(
     }
 }
 
-async fn force_publish_local_as_remote_inner<T: DriveTransport>(
+async fn force_publish_local_as_remote_inner<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     config: &SyncConfig,
     progress: Option<&SyncProgressReporter>,
@@ -1418,10 +1418,10 @@ async fn force_publish_local_as_remote_inner<T: DriveTransport>(
     }
 }
 
-async fn resolve_sync_conflict_with_client<T: DriveTransport>(
+async fn resolve_sync_conflict_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     conflict_index: usize,
     conflict_token: &str,
@@ -1547,10 +1547,10 @@ fn migrate_legacy_conflict_queue(
     Ok(())
 }
 
-async fn resolve_journaled_sync_conflict<T: DriveTransport>(
+async fn resolve_journaled_sync_conflict<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     pending: &mut sync_state::PendingSyncState,
     request: JournaledConflictResolutionRequest<'_>,
@@ -2008,10 +2008,10 @@ struct QueuePendingSyncRequest<'a> {
     progress: Option<&'a SyncProgressReporter>,
 }
 
-async fn queue_pending_sync_with_client<T: DriveTransport>(
+async fn queue_pending_sync_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     request: QueuePendingSyncRequest<'_>,
 ) -> Result<QueuePendingSyncOutcome, String> {
@@ -2103,10 +2103,10 @@ impl PendingRecoveryOutcome {
     }
 }
 
-async fn recover_pending_snapshot_apply<T: DriveTransport>(
+async fn recover_pending_snapshot_apply<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     operation: SyncProgressOperation,
     progress: Option<&SyncProgressReporter>,
@@ -2488,10 +2488,10 @@ async fn recover_pending_snapshot_apply<T: DriveTransport>(
     }
 }
 
-async fn recover_replace_local_from_remote<T: DriveTransport>(
+async fn recover_replace_local_from_remote<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     pending: &mut sync_state::PendingSyncState,
     request: ReplaceLocalRecoveryRequest<'_>,
@@ -2666,10 +2666,10 @@ fn finalize_published_snapshot(
     sync_state::clear_pending_sync_state(app_dir)
 }
 
-async fn publish_snapshot_with_client<T: DriveTransport>(
+async fn publish_snapshot_with_client<S: RemoteSyncStore>(
     app_dir: &Path,
     conn: &Arc<Mutex<Connection>>,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     request: PublishSnapshotRequest<'_>,
 ) -> Result<SyncActionResult, String> {
@@ -2775,8 +2775,8 @@ async fn publish_snapshot_with_client<T: DriveTransport>(
     )
 }
 
-async fn load_remote_manifest<T: DriveTransport>(
-    client: &GoogleDriveClient<T>,
+async fn load_remote_manifest<S: RemoteSyncStore>(
+    client: &S,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
 ) -> Result<RemoteManifestFile, String> {
@@ -2793,8 +2793,8 @@ async fn load_remote_manifest<T: DriveTransport>(
     Ok(remote_manifest)
 }
 
-async fn load_remote_manifest_optional<T: DriveTransport>(
-    client: &GoogleDriveClient<T>,
+async fn load_remote_manifest_optional<S: RemoteSyncStore>(
+    client: &S,
     token_store: &dyn SecureTokenStore,
     profile_id: &str,
 ) -> Result<Option<RemoteManifestFile>, String> {
@@ -2805,8 +2805,8 @@ async fn load_remote_manifest_optional<T: DriveTransport>(
     Ok(Some(remote_manifest))
 }
 
-async fn download_remote_snapshot<T: DriveTransport>(
-    client: &GoogleDriveClient<T>,
+async fn download_remote_snapshot<S: RemoteSyncStore>(
+    client: &S,
     token_store: &dyn SecureTokenStore,
     remote_manifest: &RemoteManifestFile,
 ) -> Result<SyncSnapshot, String> {
@@ -3786,10 +3786,10 @@ fn remove_tombstone(snapshot: &mut SyncSnapshot, media_uid: &str) {
         .retain(|tombstone| tombstone.media_uid != media_uid);
 }
 
-async fn upload_missing_cover_blobs_with_client<T: DriveTransport>(
+async fn upload_missing_cover_blobs_with_client<S: RemoteSyncStore>(
     conn: &Arc<Mutex<Connection>>,
     snapshot: &SyncSnapshot,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     operation: SyncProgressOperation,
     progress: Option<&SyncProgressReporter>,
@@ -3855,8 +3855,8 @@ async fn upload_missing_cover_blobs_with_client<T: DriveTransport>(
     Ok(())
 }
 
-async fn upload_cover_blob_with_retry<T: DriveTransport>(
-    client: GoogleDriveClient<T>,
+async fn upload_cover_blob_with_retry<S: RemoteSyncStore>(
+    client: S,
     token_store: &dyn SecureTokenStore,
     hash: String,
     path: String,
@@ -3899,10 +3899,10 @@ async fn upload_cover_blob_with_retry<T: DriveTransport>(
     ))
 }
 
-async fn materialize_snapshot_cover_blobs_with_client<T: DriveTransport>(
+async fn materialize_snapshot_cover_blobs_with_client<S: RemoteSyncStore>(
     conn: &Arc<Mutex<Connection>>,
     covers_dir: &Path,
-    client: &GoogleDriveClient<T>,
+    client: &S,
     token_store: &dyn SecureTokenStore,
     request: MaterializeCoverBlobsRequest<'_>,
 ) -> Result<(), String> {
@@ -3982,11 +3982,7 @@ async fn materialize_snapshot_cover_blobs_with_client<T: DriveTransport>(
             async move {
                 let remote_file_id = remote_file_id?;
                 let bytes = client
-                    .download_app_data_file_by_id_with_limit(
-                        token_store,
-                        &remote_file_id,
-                        MAX_SYNC_COVER_BLOB_BYTES,
-                    )
+                    .download_blob_by_id(token_store, &remote_file_id, MAX_SYNC_COVER_BLOB_BYTES)
                     .await
                     .map_err(|e| format!("Failed to download cover blob '{expected_hash}': {e}"))?;
                 validate_cover_blob_bytes(&expected_hash, &bytes)?;
@@ -4178,6 +4174,7 @@ fn compute_sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync_drive::DriveTransport;
     use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba};
     use reqwest::Method;
     use tempfile::TempDir;
