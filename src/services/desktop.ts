@@ -63,8 +63,22 @@ export class DesktopServices implements AppServices {
         return /\bAndroid\b/i.test(ua);
     }
 
+    private isIosRuntime(): boolean {
+        const ua = navigator.userAgent || '';
+        if (/\b(?:iPhone|iPad|iPod)\b/i.test(ua)) {
+            return true;
+        }
+        // iPadOS 13+ WKWebView can report a Macintosh UA while exposing multi-touch.
+        const maxTouchPoints = typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
+        return /\bMacintosh\b/i.test(ua) && maxTouchPoints > 1;
+    }
+
+    private isMobileRuntime(): boolean {
+        return this.isAndroidRuntime() || this.isIosRuntime();
+    }
+
     private supportsDesktopWindowControls(): boolean {
-        return !this.isAndroidRuntime();
+        return !this.isMobileRuntime();
     }
 
     private getWin() {
@@ -352,6 +366,9 @@ export class DesktopServices implements AppServices {
             Promise.resolve(this.getWin().minimize()).catch(() => undefined);
             return;
         }
+        if (this.isIosRuntime()) {
+            return;
+        }
         // Persist immediately before closing. The plugin also saves on the
         // application Exit event, but some window managers terminate the
         // WebView before that event can finish writing the state file.
@@ -374,7 +391,7 @@ export class DesktopServices implements AppServices {
     }
 
     isDesktop(): boolean { return true; }
-    supportsLocalHttpApi(): boolean { return !this.isAndroidRuntime(); }
+    supportsLocalHttpApi(): boolean { return !this.isMobileRuntime(); }
     supportsWindowControls(): boolean { return this.supportsDesktopWindowControls(); }
-    supportsReportCardExport(): boolean { return !this.isAndroidRuntime(); }
+    supportsReportCardExport(): boolean { return !this.isMobileRuntime(); }
 }

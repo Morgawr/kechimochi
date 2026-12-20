@@ -660,9 +660,12 @@ a {
 }
 
 @media (width > 768px) {
-  /* Compact mode reserves this inset in .mobile-top-bar instead. */
+  /* Compact mode reserves top/bottom insets in .mobile-top-bar and .app-nav-bar instead. */
   body[data-runtime='mobile-app'] #app {
     padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
 }
 
@@ -958,6 +961,21 @@ input, select, .multi-select-trigger {
   font-family: inherit;
   font-size: 0.9rem;
   transition: border-color var(--transition-fast);
+}
+
+/* Prevent iOS WKWebView/Safari auto-zoom when focusing form controls smaller than 16px. */
+body[data-runtime='mobile-app'] input:not([type='checkbox']):not([type='radio']):not([type='range']),
+body[data-runtime='mobile-app'] select,
+body[data-runtime='mobile-app'] textarea {
+  font-size: max(16px, 1rem);
+}
+
+@media (max-width: 768px) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
 }
 
 input:focus {
@@ -1932,6 +1950,23 @@ select:not(:where(.badge-select, #media-select)) {
 
 .modal-overlay.active .modal-content {
   transform: scale(1);
+}
+
+.modal-overlay.modal-overlay--top-aligned {
+  align-items: flex-start;
+}
+
+body[data-runtime='mobile-app'] .modal-overlay {
+  padding:
+    calc(1rem + env(safe-area-inset-top, 0px))
+    calc(1rem + env(safe-area-inset-right, 0px))
+    calc(1rem + env(safe-area-inset-bottom, 0px))
+    calc(1rem + env(safe-area-inset-left, 0px));
+  overflow-y: auto;
+}
+
+body[data-runtime='mobile-app'] .modal-content {
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
 }
 
 @keyframes spin {
@@ -4285,7 +4320,7 @@ input:checked + .slider:before {
     z-index: 60;
     height: auto;
     min-height: 0;
-    padding: 0.2rem 0.5rem calc(0.15rem + env(safe-area-inset-bottom));
+    padding: 0.2rem calc(0.5rem + env(safe-area-inset-right, 0px)) calc(0.15rem + env(safe-area-inset-bottom, 0px)) calc(0.5rem + env(safe-area-inset-left, 0px));
     justify-content: center;
     border-top: 1px solid var(--border-color);
     border-bottom: none;
@@ -4772,8 +4807,8 @@ input:checked + .slider:before {
   from the navbar to put it in the corner*/
 #btn-add-activity {
     position: fixed;
-    right: 1rem;
-    bottom: calc(4.2rem + env(safe-area-inset-bottom));
+    right: calc(1rem + env(safe-area-inset-right, 0px));
+    bottom: calc(4.2rem + env(safe-area-inset-bottom, 0px));
     z-index: 70;
     width: 3.2rem;
     height: 3.2rem;

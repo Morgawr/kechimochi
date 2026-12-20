@@ -29,6 +29,8 @@ export function applyTheme(theme: string): void {
     const isLight = THEME_MODES[theme] === 'light' ||
         (THEME_MODES[theme] === undefined && theme.toLowerCase().includes('light'));
 
+    document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
+
     // Control Android status bar appearance via JavascriptInterface
     const androidStatusBar = (
         globalThis as typeof globalThis & {

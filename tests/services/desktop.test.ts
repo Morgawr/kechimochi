@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { join, resolve } from 'node:path';
 import { DesktopServices } from '../../src/services/desktop';
+import { syncAppShell } from '../../src/app_shell';
 import { onBackButtonPress } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -374,8 +375,60 @@ describe('DesktopServices', () => {
     it('disables window controls for Android runtimes', () => {
         vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 8) Tauri/2.0' });
 
-        expect(new DesktopServices().supportsLocalHttpApi()).toBe(false);
-        expect(new DesktopServices().supportsWindowControls()).toBe(false);
+        const androidServices = new DesktopServices();
+        expect(androidServices.supportsLocalHttpApi()).toBe(false);
+        expect(androidServices.supportsWindowControls()).toBe(false);
+        expect(androidServices.supportsReportCardExport()).toBe(false);
+    });
+
+    it('detects iPhone WKWebView as mobile-app and disables desktop-only capabilities', async () => {
+        vi.stubGlobal('navigator', {
+            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+            maxTouchPoints: 5,
+        });
+        document.body.innerHTML = '<div id="desktop-title-bar"></div>';
+        delete document.body.dataset.runtime;
+
+        const iosServices = new DesktopServices();
+        expect(iosServices.isDesktop()).toBe(true);
+        expect(iosServices.supportsWindowControls()).toBe(false);
+        expect(iosServices.supportsLocalHttpApi()).toBe(false);
+        expect(iosServices.supportsReportCardExport()).toBe(false);
+
+        syncAppShell(iosServices.isDesktop(), iosServices.supportsWindowControls());
+        expect(document.body.dataset.runtime).toBe('mobile-app');
+        expect(document.getElementById('desktop-title-bar')).toBeNull();
+
+        iosServices.closeWindow();
+        expect(minimize).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+        expect(invoke).not.toHaveBeenCalledWith('plugin:window-state|save_window_state', expect.anything());
+
+        const unsubscribe = await iosServices.subscribeSystemBack(vi.fn());
+        expect(onBackButtonPress).not.toHaveBeenCalled();
+        unsubscribe();
+    });
+
+    it('detects iPadOS desktop-mode UA via maxTouchPoints while keeping macOS desktop unchanged', () => {
+        vi.stubGlobal('navigator', {
+            userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+            maxTouchPoints: 5,
+        });
+
+        const ipadServices = new DesktopServices();
+        expect(ipadServices.supportsWindowControls()).toBe(false);
+        expect(ipadServices.supportsLocalHttpApi()).toBe(false);
+        expect(ipadServices.supportsReportCardExport()).toBe(false);
+
+        vi.stubGlobal('navigator', {
+            userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+            maxTouchPoints: 0,
+        });
+
+        const macServices = new DesktopServices();
+        expect(macServices.supportsWindowControls()).toBe(true);
+        expect(macServices.supportsLocalHttpApi()).toBe(true);
+        expect(macServices.supportsReportCardExport()).toBe(true);
     });
 
     it('invokes auth_sign_in on Android runtimes', async () => {
