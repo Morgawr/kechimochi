@@ -12,6 +12,7 @@ import {
     getDatabaseRecoveryPlan,
     getSyncStatus,
     shouldSkipLegacyLocalProfileMigration,
+    signOut,
 } from './api';
 import { showInitialSetupPrompt } from './profile/modal';
 import { showLogActivityModal } from './activity_modal';
@@ -148,6 +149,13 @@ function ensureStartupLoader(appRoot: HTMLElement): void {
     loader.innerHTML = '<span class="app-startup-loader__spinner" aria-hidden="true"></span>';
 
     appRoot.appendChild(loader);
+}
+
+
+// A first-run import that ends without attaching links nothing, so don't leave
+// the user signed in behind a later "Create Local Profile" choice.
+async function signOutAfterAbandonedImport(): Promise<void> {
+    await signOut().catch(() => undefined);
 }
 
 export class App {
@@ -454,6 +462,7 @@ export class App {
                 },
             });
             if (selection?.action !== 'attach') {
+                await signOutAfterAbandonedImport();
                 return false;
             }
 
@@ -467,6 +476,7 @@ export class App {
             this.currentProfile = await getSetting(SETTING_KEYS.PROFILE_NAME) || DEFAULTS.PROFILE;
             return true;
         } catch (error) {
+            await signOutAfterAbandonedImport();
             await customAlert('Cloud Sync Error', `Failed to import from cloud: ${stringifySyncEnablementError(error)}`);
             return false;
         }

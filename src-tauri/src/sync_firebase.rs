@@ -753,9 +753,15 @@ impl FirebaseSyncClient {
             if !is_sha256_hex(&hash) {
                 continue;
             }
-            let object = parse_stored_object(document, &path)?;
-            if object.complete {
-                files.insert(hash, object.metadata);
+            // Blobs are content-addressed: an unreadable one is treated as
+            // missing, so the next upload rewrites it instead of every cover
+            // upload failing on it.
+            match parse_stored_object(document, &path) {
+                Ok(object) if object.complete => {
+                    files.insert(hash, object.metadata);
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("[sync] ignoring unreadable cover blob {hash}: {error}"),
             }
         }
         Ok(files)
@@ -781,8 +787,13 @@ impl FirebaseSyncClient {
         let (id_token, uid) = self.credentials(token_store).await?;
         let path = format!("{}/{sha256}", blobs_collection(&uid));
         if check_existing {
-            if let Some(existing) = self.object_metadata(&id_token, &path).await? {
-                return Ok(existing.metadata);
+            if let Some(document) = self.get_document(&id_token, &path).await? {
+                // An unreadable leftover is overwritten below, as in list_blob_files.
+                if let Ok(existing) = parse_stored_object(document, &path) {
+                    if existing.complete {
+                        return Ok(existing.metadata);
+                    }
+                }
             }
         }
         self.upload_object(&id_token, &path, bytes, BLOB_CONTENT_TYPE)
@@ -821,12 +832,8 @@ impl FirebaseSyncClient {
         token_store: &dyn SecureTokenStore,
     ) -> Result<(), String> {
         let (id_token, uid) = self.credentials(token_store).await?;
-        for collection in [snapshots_collection(&uid), blobs_collection(&uid)] {
-            for object in self.list_collection(&id_token, &collection, true).await? {
-                let object_path = self.relative_path(&object.name).to_string();
-                self.delete_object(&id_token, &object_path).await?;
-            }
-        }
+        // Manifests go first, so an interrupted deletion never leaves another
+        // device a manifest whose snapshot is already gone.
         let profiles: Vec<String> = self
             .list_collection(&id_token, &profiles_collection(&uid), true)
             .await?
@@ -834,6 +841,12 @@ impl FirebaseSyncClient {
             .map(|profile| self.relative_path(&profile.name).to_string())
             .collect();
         self.delete_documents(&id_token, &profiles).await?;
+        for collection in [snapshots_collection(&uid), blobs_collection(&uid)] {
+            for object in self.list_collection(&id_token, &collection, true).await? {
+                let object_path = self.relative_path(&object.name).to_string();
+                self.delete_object(&id_token, &object_path).await?;
+            }
+        }
         Ok(())
     }
 }
@@ -1442,6 +1455,170 @@ mod firebase_emulator_tests {
         assert_eq!(total_minutes(&conn_a), 75);
     }
 
+    /// Titles with their total logged minutes, sorted: two devices hold the same
+    /// library when these are equal.
+    fn library(conn: &Arc<Mutex<Connection>>) -> Vec<(String, i64)> {
+        let conn = conn.lock().unwrap();
+        let mut entries: Vec<(String, i64)> = db::get_all_media(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|media| {
+                let minutes = db::get_logs_for_media(&conn, media.id.unwrap())
+                    .unwrap()
+                    .iter()
+                    .map(|log| log.duration_minutes)
+                    .sum();
+                (media.title, minutes)
+            })
+            .collect();
+        entries.sort();
+        entries
+    }
+
+    fn description(conn: &Arc<Mutex<Connection>>, title: &str) -> String {
+        db::get_all_media(&conn.lock().unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|media| media.title == title)
+            .unwrap()
+            .description
+    }
+
+    fn set_description(conn: &Arc<Mutex<Connection>>, title: &str, text: &str) {
+        let conn_guard = conn.lock().unwrap();
+        let mut media = db::get_all_media(&conn_guard)
+            .unwrap()
+            .into_iter()
+            .find(|media| media.title == title)
+            .unwrap();
+        media.description = text.to_string();
+        db::update_media(&conn_guard, &media).unwrap();
+    }
+
+    #[tokio::test]
+    async fn firebase_emulator_three_devices_converge_after_concurrent_edits_and_deletes() {
+        let Some(config) = emulator_config() else {
+            return;
+        };
+        // Each device keeps its own session, as separate installs would.
+        let email = unique_email("converge");
+        let password = "correct horse battery";
+        let session_a = MemoryTokenStore::default();
+        sync_auth::sign_up(&config, &session_a, &email, password)
+            .await
+            .unwrap();
+        let session_b = MemoryTokenStore::default();
+        sync_auth::sign_in(&config, &session_b, &email, password)
+            .await
+            .unwrap();
+
+        let (dir_a, conn_a) = device();
+        add_media_with_log(&conn_a, "Shared", 30);
+        sync_orchestrator::create_remote_sync_profile(
+            dir_a.path(),
+            &conn_a,
+            &config,
+            &session_a,
+            None,
+        )
+        .await
+        .unwrap();
+        let profile_id = sync_orchestrator::list_remote_sync_profiles(&config, &session_b)
+            .await
+            .unwrap()[0]
+            .profile_id
+            .clone();
+        let (dir_b, conn_b) = device();
+        sync_orchestrator::attach_remote_sync_profile(
+            dir_b.path(),
+            &conn_b,
+            &config,
+            &session_b,
+            &profile_id,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Both devices edit while offline from each other: new media on each,
+        // a log on the shared media from B, and a description on it from A.
+        add_media_with_log(&conn_a, "Only on A", 10);
+        set_description(&conn_a, "Shared", "edited on A");
+        add_media_with_log(&conn_b, "Only on B", 20);
+        {
+            let id = media_id(&conn_b, "Shared");
+            add_log(&conn_b.lock().unwrap(), id, 5);
+        }
+        mark_dirty(dir_a.path());
+        mark_dirty(dir_b.path());
+
+        // Sync both at the same moment, so their manifest writes race.
+        let (result_a, result_b) = tokio::join!(
+            sync_orchestrator::run_sync(dir_a.path(), &conn_a, &config, &session_a),
+            sync_orchestrator::run_sync(dir_b.path(), &conn_b, &config, &session_b),
+        );
+        let (result_a, result_b) = (result_a.unwrap(), result_b.unwrap());
+        eprintln!(
+            "race: a.lost_race={} b.lost_race={}",
+            result_a.lost_race, result_b.lost_race
+        );
+        // Settle: whoever lost the race publishes now, then the other pulls.
+        for _ in 0..2 {
+            for (dir, conn, session) in [
+                (dir_a.path(), &conn_a, &session_a),
+                (dir_b.path(), &conn_b, &session_b),
+            ] {
+                let result = sync_orchestrator::run_sync(dir, conn, &config, session)
+                    .await
+                    .unwrap();
+                assert_eq!(result.sync_status.conflict_count, 0, "unexpected conflicts");
+            }
+        }
+
+        let expected = vec![
+            ("Only on A".to_string(), 10),
+            ("Only on B".to_string(), 20),
+            ("Shared".to_string(), 35),
+        ];
+        assert_eq!(library(&conn_a), expected);
+        assert_eq!(library(&conn_b), expected);
+        assert_eq!(description(&conn_b, "Shared"), "edited on A");
+
+        // A deletion on B reaches A.
+        {
+            let id = media_id(&conn_b, "Only on A");
+            db::delete_media(&conn_b.lock().unwrap(), id).unwrap();
+        }
+        mark_dirty(dir_b.path());
+        sync_orchestrator::run_sync(dir_b.path(), &conn_b, &config, &session_b)
+            .await
+            .unwrap();
+        sync_orchestrator::run_sync(dir_a.path(), &conn_a, &config, &session_a)
+            .await
+            .unwrap();
+        let after_delete = vec![("Only on B".to_string(), 20), ("Shared".to_string(), 35)];
+        assert_eq!(library(&conn_a), after_delete);
+
+        // A brand-new third device gets exactly the converged library.
+        let session_c = MemoryTokenStore::default();
+        sync_auth::sign_in(&config, &session_c, &email, password)
+            .await
+            .unwrap();
+        let (dir_c, conn_c) = device();
+        sync_orchestrator::attach_remote_sync_profile(
+            dir_c.path(),
+            &conn_c,
+            &config,
+            &session_c,
+            &profile_id,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(library(&conn_c), after_delete);
+        assert_eq!(description(&conn_c, "Shared"), "edited on A");
+    }
+
     #[tokio::test]
     async fn firebase_emulator_manifest_writes_are_compare_and_swap() {
         let Some(config) = emulator_config() else {
@@ -1623,7 +1800,10 @@ mod firebase_emulator_tests {
             .await
             .unwrap()
             .is_empty());
-        sync_auth::delete_account(&config, &session, "correct horse battery")
+        let fresh = sync_auth::reauthenticate(&config, &session, "correct horse battery")
+            .await
+            .unwrap();
+        sync_auth::delete_account(&config, &session, &fresh)
             .await
             .unwrap();
         assert!(session.load_session().unwrap().is_none());

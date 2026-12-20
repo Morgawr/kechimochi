@@ -188,12 +188,17 @@ export function focusInput(input: HTMLInputElement, options: { deferDatalistUnti
     return finish;
 }
 
-export function makeOverlayCancelable(overlay: HTMLDivElement, onDismiss: () => void): () => void {
+export function makeOverlayCancelable(
+    overlay: HTMLDivElement,
+    onDismiss: () => void,
+    canDismiss?: () => boolean,
+): () => void {
     let isDismissed = false;
     let pointerStartedOnBackdrop = false;
 
     const dismiss = () => {
-        if (isDismissed) return;
+        // Check before latching, so a refused dismissal can be retried later.
+        if (isDismissed || (canDismiss && !canDismiss())) return;
         isDismissed = true;
         onDismiss();
     };
@@ -226,12 +231,15 @@ export interface CancelableOverlayHandle {
     dismiss: () => void;
 }
 
-export function createCancelableOverlay(onDismiss: () => void, options: { closeOnEscape?: boolean } = {}): CancelableOverlayHandle {
+export function createCancelableOverlay(
+    onDismiss: () => void,
+    options: { closeOnEscape?: boolean; canDismiss?: () => boolean } = {},
+): CancelableOverlayHandle {
     const { overlay, cleanup: cleanupOverlay } = createOverlay();
     let isClosed = false;
 
     const cleanupFns: Array<() => void> = [];
-    const teardownCancelable = makeOverlayCancelable(overlay, () => dismiss());
+    const teardownCancelable = makeOverlayCancelable(overlay, () => dismiss(), options.canDismiss);
     cleanupFns.push(teardownCancelable, pushBackHandler(() => {
         dismiss();
         return true;
@@ -258,8 +266,10 @@ export function createCancelableOverlay(onDismiss: () => void, options: { closeO
         cleanupOverlay();
     };
 
+    // Backdrop, Escape, system back and the modal's own buttons all go through here.
     const dismiss = () => {
         if (isClosed) return;
+        if (options.canDismiss && !options.canDismiss()) return;
         cleanup();
         onDismiss();
     };

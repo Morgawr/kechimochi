@@ -51,6 +51,70 @@ describe('modals/auth.ts', () => {
         expect(document.querySelector('.modal-overlay')).toBeNull();
     });
 
+    it('ignores Escape and backdrop clicks while a request is in flight, then allows them again', async () => {
+        const expectedSession = buildAuthSession({ email: 'reader@example.com' });
+        let resolveSignIn!: (session: typeof expectedSession) => void;
+        vi.mocked(api.signIn).mockImplementationOnce(
+            () => new Promise((resolve) => {
+                resolveSignIn = resolve;
+            }),
+        );
+
+        const promise = showAuthModal();
+        const overlay = document.querySelector<HTMLElement>('.modal-overlay')!;
+        document.querySelector<HTMLInputElement>('#auth-email-input')!.value = 'reader@example.com';
+        document.querySelector<HTMLInputElement>('#auth-password-input')!.value = 'correct-horse-battery';
+        document.querySelector<HTMLFormElement>('#auth-modal-form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+        const clickBackdrop = () => {
+            overlay.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        };
+        globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        clickBackdrop();
+        expect(document.querySelector('#auth-modal-form')).not.toBeNull();
+
+        resolveSignIn(expectedSession);
+        await expect(promise).resolves.toEqual(expectedSession);
+    });
+
+    it('allows a backdrop click to close the modal after a refused one mid-request', async () => {
+        let rejectSignIn!: (error: Error) => void;
+        vi.mocked(api.signIn).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => {
+                rejectSignIn = reject;
+            }),
+        );
+
+        const promise = showAuthModal();
+        const overlay = document.querySelector<HTMLElement>('.modal-overlay')!;
+        const clickBackdrop = () => {
+            overlay.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        };
+        document.querySelector<HTMLInputElement>('#auth-email-input')!.value = 'reader@example.com';
+        document.querySelector<HTMLInputElement>('#auth-password-input')!.value = 'wrong-password';
+        document.querySelector<HTMLFormElement>('#auth-modal-form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+        clickBackdrop();
+        expect(document.querySelector('#auth-modal-form')).not.toBeNull();
+
+        rejectSignIn(new Error('The email address or password is incorrect.'));
+        await vi.waitFor(() => {
+            expect(document.querySelector<HTMLButtonElement>('#auth-submit')!.disabled).toBe(false);
+        });
+        clickBackdrop();
+        await expect(promise).resolves.toBeNull();
+    });
+
+    it('still closes on Escape when nothing is in flight', async () => {
+        const promise = showAuthModal();
+        globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await expect(promise).resolves.toBeNull();
+    });
+
     it('displays inline error when sign-in fails and re-enables submission', async () => {
         vi.mocked(api.signIn).mockRejectedValueOnce(new Error('Incorrect email or password.'));
 

@@ -475,17 +475,16 @@ async fn refresh_session(
 /// Deletes the Firebase Auth account. Firebase requires a recent sign-in for
 /// this, so the password is checked again first. The caller removes the
 /// account's cloud data before calling this, while the token still works.
+/// Deletes the Firebase account. `fresh` must come from [`reauthenticate`]
+/// just before, so the password was checked and the ID token is recent.
 pub async fn delete_account(
     config: &FirebaseConfig,
     token_store: &dyn SecureTokenStore,
-    password: &str,
+    fresh: &StoredAuthSession,
 ) -> Result<(), String> {
-    let session = token_store
-        .load_session()?
-        .ok_or_else(|| "You are not signed in.".to_string())?;
-    let fresh = sign_in(config, token_store, &session.email, password).await?;
     let id_token = fresh
         .id_token
+        .as_deref()
         .ok_or_else(|| "Firebase did not return an ID token.".to_string())?;
     let _: Value =
         post_identity(config, "accounts:delete", &json!({ "idToken": id_token })).await?;

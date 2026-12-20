@@ -298,9 +298,12 @@ function isSyncAlreadyInProgressError(message: string): boolean {
     return message.includes('Another sync operation is already in progress');
 }
 
+// Every way the backend says the session is gone (see sync_auth.rs).
 function isNotSignedInError(message: string): boolean {
     return message.includes('You are not signed in')
-        || message.includes('not authenticated');
+        || message.includes('not authenticated')
+        || message.includes('Sign in to your AichiMochi account')
+        || message.includes('Please sign in again');
 }
 
 function formatBytes(bytes: number, decimals = 1): string {
@@ -1277,7 +1280,7 @@ export class ProfileView extends Component<ProfileState> {
         if (syncStatus.authenticated) {
             return 'Your AichiMochi account is signed in, but this device is not attached to a cloud sync profile yet.';
         }
-        return 'Sign in with a AichiMochi account to keep your library and progress in sync across installations.';
+        return 'Sign in with an AichiMochi account to keep your library and progress in sync across installations.';
     }
 
     private renderSyncInfoTile(label: string, value: string, fullWidth = false, extra?: HTMLElement) {

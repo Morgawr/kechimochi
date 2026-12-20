@@ -123,7 +123,8 @@ export async function showAuthModal(options: AuthModalOptions = {}): Promise<Aut
         let isSubmitting = false;
         const { overlay, cleanup, dismiss } = createCancelableOverlay(
             () => resolve(null),
-            { closeOnEscape: true },
+            // Closing mid-request would leave Rust holding a session the UI never saw.
+            { closeOnEscape: true, canDismiss: () => !isSubmitting },
         );
 
         overlay.innerHTML = buildAuthModalMarkup(options.initialEmail?.trim() || '');
@@ -143,7 +144,7 @@ export async function showAuthModal(options: AuthModalOptions = {}): Promise<Aut
             els.descriptionEl.textContent = options.description
                 ?? (isSignIn
                     ? 'Sign in with your AichiMochi account to sync your library across devices.'
-                    : 'Create a AichiMochi account to sync your library across devices.');
+                    : 'Create an AichiMochi account to sync your library across devices.');
             els.signInTab.className = isSignIn ? 'btn btn-primary' : 'btn btn-ghost';
             els.signInTab.setAttribute('aria-pressed', String(isSignIn));
             els.signUpTab.className = isSignIn ? 'btn btn-ghost' : 'btn btn-primary';

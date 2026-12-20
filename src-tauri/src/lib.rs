@@ -557,7 +557,12 @@ fn ensure_session_matches_linked_account(
         return Ok(());
     };
     let Some(linked_uid) = config.account_uid else {
-        return Ok(());
+        // Written by a pre-Firebase (Google Drive) build: that profile does not
+        // exist in this account's cloud, so syncing against it can only fail.
+        return Err(
+            "This device is still linked to a cloud profile from an older version of the app. Sign out (or disconnect sync) on this device, then enable sync again."
+                .to_string(),
+        );
     };
     match sync_auth::load_account_uid(token_store)? {
         Some(uid) if uid == linked_uid => Ok(()),
@@ -1262,15 +1267,18 @@ async fn auth_sign_in(
 ) -> Result<sync_auth::AuthSession, String> {
     let app_dir = db::get_data_dir(&app_handle);
     let token_store = sync_token_store();
+    let previous_session = token_store.load_session()?;
     let session =
         sync_auth::sign_in(&firebase_config()?, token_store.as_ref(), &email, &password).await?;
     if let Some(config) = sync_state::load_sync_config(&app_dir)? {
-        if config
-            .account_uid
-            .as_deref()
-            .is_some_and(|uid| uid != session.uid)
-        {
-            sync_auth::sign_out(&app_dir, token_store.as_ref())?;
+        // A link without a uid (pre-Firebase build) never matches either.
+        if config.account_uid.as_deref() != Some(session.uid.as_str()) {
+            // Refuse the other account without touching this device's link,
+            // base snapshot or pending conflicts.
+            match previous_session {
+                Some(previous) => token_store.save_session(&previous)?,
+                None => token_store.clear_session()?,
+            }
             return Err(
                 "This device's cloud profile belongs to a different AichiMochi account. Disconnect sync on this device before signing in with another account."
                     .to_string(),
@@ -1284,8 +1292,8 @@ async fn auth_sign_in(
 /// Creating a new account while this device is linked to another account's
 /// profile would orphan that link; ask the user to disconnect first.
 fn ensure_device_not_linked_to_an_account(app_dir: &std::path::Path) -> Result<(), String> {
-    let linked = sync_state::load_sync_config(app_dir)?.and_then(|config| config.account_uid);
-    if linked.is_some() {
+    // Any link counts, including one from a pre-Firebase build without a uid.
+    if sync_state::load_sync_config(app_dir)?.is_some() {
         return Err(
             "This device is linked to a cloud profile. Disconnect sync on this device before creating a new account."
                 .to_string(),
@@ -1532,14 +1540,16 @@ async fn auth_delete_account(app_handle: tauri::AppHandle, password: String) -> 
     let app_dir = db::get_data_dir(&app_handle);
     let config = firebase_config()?;
     let token_store = sync_token_store();
-    sync_auth::reauthenticate(&config, token_store.as_ref(), &password).await?;
+    // No sync may run while the account's data is being deleted.
+    let _sync_guard = sync_state::acquire_sync_lock(&app_dir)?;
+    let fresh = sync_auth::reauthenticate(&config, token_store.as_ref(), &password).await?;
     let client = sync_firebase::FirebaseSyncClient::new(config.clone())?;
     client
         .delete_all_account_data(token_store.as_ref())
         .await
         .map_err(|e| format!("Could not delete your cloud data: {e}"))?;
-    sync_auth::delete_account(&config, token_store.as_ref(), &password).await?;
-    sync_auth::sign_out(&app_dir, token_store.as_ref())
+    sync_auth::delete_account(&config, token_store.as_ref(), &fresh).await?;
+    sync_auth::sign_out_locked(&app_dir, token_store.as_ref())
 }
 
 #[tauri::command]
@@ -1970,5 +1980,44 @@ mod window_clamp_tests {
     #[test]
     fn does_not_underflow_when_the_work_area_is_smaller_than_the_margin() {
         assert_eq!(clamp_size_to_work_area(800, 600, 16, 16, 32), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod command_permission_tests {
+    use std::collections::BTreeSet;
+
+    /// Every command in `generate_handler!` must be in the app permission set,
+    /// or the frontend gets "<command> not allowed. Command not found" at runtime.
+    #[test]
+    fn every_registered_command_is_allowed_and_nothing_stale_is() {
+        let lib = include_str!("lib.rs");
+        let start =
+            lib.find("generate_handler![").expect("handler list") + "generate_handler![".len();
+        let end = start + lib[start..].find(']').expect("handler list end");
+        let registered: BTreeSet<&str> = lib[start..end]
+            .split(',')
+            .map(|entry| entry.trim().rsplit("::").next().unwrap_or("").trim())
+            .filter(|name| !name.is_empty())
+            .collect();
+
+        let permissions = include_str!("../permissions/main.toml");
+        let allow = &permissions[permissions.find("commands.allow").expect("allow list")..];
+        let allowed: BTreeSet<&str> = allow[..allow.find(']').expect("allow list end")]
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .collect();
+
+        let missing: Vec<_> = registered.difference(&allowed).collect();
+        let stale: Vec<_> = allowed.difference(&registered).collect();
+        assert!(
+            missing.is_empty(),
+            "commands missing from permissions/main.toml: {missing:?}"
+        );
+        assert!(
+            stale.is_empty(),
+            "permissions/main.toml allows unknown commands: {stale:?}"
+        );
     }
 }

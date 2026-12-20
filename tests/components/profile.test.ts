@@ -1585,7 +1585,7 @@ describe('ProfileView', () => {
         expect(container.textContent).toContain('not-a-date');
     });
 
-    it('signs out a AichiMochi account that is not attached to a sync profile', async () => {
+    it('signs out an AichiMochi account that is not attached to a sync profile', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildSyncStatus({
             authenticated: true,
             account_email: 'sync@example.com',
