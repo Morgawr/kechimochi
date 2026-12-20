@@ -243,12 +243,12 @@ fn default_local_http_api_scope() -> http_api::HttpApiScope {
     http_api::HttpApiScope::Automation
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn local_http_api_supported() -> bool {
     false
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn local_http_api_supported() -> bool {
     true
 }
