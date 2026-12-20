@@ -120,7 +120,7 @@ export async function resolveSyncEnablementSelection(options: {
 
     const profiles = await options.withBlockingStatus(
         'Loading Cloud Profiles',
-        'Checking cloud sync for existing Kechimochi sync profiles...',
+        'Checking cloud sync for existing AichiMochi sync profiles...',
         () => listRemoteSyncProfiles(),
     );
 
@@ -164,7 +164,7 @@ export async function resolveSyncEnablementSelection(options: {
 export async function showNoCloudProfilesFoundAlert(): Promise<void> {
     await customAlert(
         'No Cloud Profiles Found',
-        'This Kechimochi account does not have any existing sync profiles yet. Create a local profile instead.',
+        'This AichiMochi account does not have any existing sync profiles yet. Create a local profile instead.',
     );
 }
 

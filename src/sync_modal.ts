@@ -79,7 +79,7 @@ export async function showSyncEnablementWizard(
         const allowCreateNew = options?.allowCreateNew ?? true;
         const title = options?.title ?? (allowCreateNew ? 'Enable Cloud Sync' : 'Import From Cloud');
         const hasProfiles = profiles.length > 0;
-        let description = 'No existing Kechimochi sync profiles were found for this account yet.';
+        let description = 'No existing AichiMochi sync profiles were found for this account yet.';
         if (!hasProfiles && allowCreateNew) {
             description = 'No existing sync profiles were found for this account yet. Create a new cloud profile to start syncing this library.';
         } else if (hasProfiles && allowCreateNew) {
@@ -119,7 +119,7 @@ export async function showSyncEnablementWizard(
                         `).join('')}
                     </div>`
                     : `<div style="margin-top: 1.25rem; padding: 1rem 1.1rem; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--info) 28%, transparent); background: color-mix(in srgb, var(--info) 7%, transparent); color: var(--text-primary);">
-                        This will upload your current local state as the first remote snapshot for this Kechimochi account.
+                        This will upload your current local state as the first remote snapshot for this AichiMochi account.
                     </div>`}
                 <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; flex-wrap: wrap;">
                     <button class="btn btn-ghost" id="sync-enable-cancel">${allowCreateNew ? 'Cancel' : 'Back'}</button>

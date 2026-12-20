@@ -899,7 +899,7 @@ export class ProfileView extends Component<ProfileState> {
         return html`
             <div class="card" style="display: flex; flex-direction: column; gap: 1rem;">
                 <h3>Updates</h3>
-                <p style="color: var(--text-secondary); font-size: 0.9rem;">Check for new releases and control whether Kechimochi checks automatically on startup.</p>
+                <p style="color: var(--text-secondary); font-size: 0.9rem;">Check for new releases and control whether AichiMochi checks automatically on startup.</p>
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
                     <label for="profile-updates-auto-check" style="display: inline-flex; align-items: center; gap: 0.6rem; color: var(--text-primary); cursor: pointer;">
                         <input id="profile-updates-auto-check" type="checkbox" ${updateState.autoCheckEnabled ? 'checked' : ''} />
@@ -975,7 +975,7 @@ export class ProfileView extends Component<ProfileState> {
                     <summary style="cursor: pointer; color: var(--text-primary); font-weight: 600;">Advanced settings</summary>
                     <div style="display: flex; flex-direction: column; gap: 0.85rem; margin-top: 1rem;">
                         <div style="padding: 0.9rem 1rem; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent); background: color-mix(in srgb, var(--warning) 8%, transparent); color: var(--text-primary); font-size: 0.88rem; line-height: 1.45;">
-                            This API is unauthenticated. While enabled, local programs can read and change Kechimochi data. LAN access lets other devices on your network do the same. Full API mode also exposes import, export, reset, cover upload, and network proxy endpoints.
+                            This API is unauthenticated. While enabled, local programs can read and change AichiMochi data. LAN access lets other devices on your network do the same. Full API mode also exposes import, export, reset, cover upload, and network proxy endpoints.
                         </div>
 
                         <label for="profile-local-api-lan" style="display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer;">
@@ -1131,7 +1131,7 @@ export class ProfileView extends Component<ProfileState> {
     private renderSyncInfoTiles(syncStatus: SyncStatus): HTMLElement[] {
         const tiles: Array<{ label: string; value: string; extra?: HTMLElement }> = [];
         if (syncStatus.account_email) {
-            tiles.push({ label: 'Kechimochi account', value: syncStatus.account_email });
+            tiles.push({ label: 'AichiMochi account', value: syncStatus.account_email });
         }
         tiles.push({ label: 'Sync profile', value: syncStatus.profile_name || 'Not attached' });
         if (!isGenericDeviceName(syncStatus.device_name)) {
@@ -1269,15 +1269,15 @@ export class ProfileView extends Component<ProfileState> {
 
     private syncDescription(syncStatus: SyncStatus): string {
         if (syncStatus.sync_profile_id && !syncStatus.authenticated) {
-            return 'This device is still attached to a cloud sync profile, but you need to sign in to your Kechimochi account before syncing can continue.';
+            return 'This device is still attached to a cloud sync profile, but you need to sign in to your AichiMochi account before syncing can continue.';
         }
         if (syncStatus.state !== 'disconnected') {
             return 'Cloud Sync keeps your media library, logs, milestones, profile name, selected settings, and profile picture aligned across your devices through cloud sync.';
         }
         if (syncStatus.authenticated) {
-            return 'Your Kechimochi account is signed in, but this device is not attached to a cloud sync profile yet.';
+            return 'Your AichiMochi account is signed in, but this device is not attached to a cloud sync profile yet.';
         }
-        return 'Sign in with a Kechimochi account to keep your library and progress in sync across installations.';
+        return 'Sign in with a AichiMochi account to keep your library and progress in sync across installations.';
     }
 
     private renderSyncInfoTile(label: string, value: string, fullWidth = false, extra?: HTMLElement) {
@@ -1613,7 +1613,7 @@ export class ProfileView extends Component<ProfileState> {
 
         root.querySelector('#profile-btn-reconnect-sync')?.addEventListener('click', () => {
             this.handleReconnectSync().catch(error => {
-                Logger.error('Failed to sign in to Kechimochi account', error);
+                Logger.error('Failed to sign in to AichiMochi account', error);
             });
         });
 
@@ -1896,7 +1896,7 @@ export class ProfileView extends Component<ProfileState> {
 
         return customConfirm(
             'Enable HTTP API',
-            `${details} The HTTP API is unauthenticated, so requests can read and change Kechimochi data. Continue?`,
+            `${details} The HTTP API is unauthenticated, so requests can read and change AichiMochi data. Continue?`,
             'btn-danger',
             'Enable API'
         );
@@ -2077,7 +2077,7 @@ export class ProfileView extends Component<ProfileState> {
         try {
             const session = await showAuthModal({
                 initialEmail: this.state.syncStatus?.account_email || null,
-                description: 'Sign in with your Kechimochi account to resume syncing on this device.',
+                description: 'Sign in with your AichiMochi account to resume syncing on this device.',
             });
             if (!session) {
                 return;
@@ -2085,7 +2085,7 @@ export class ProfileView extends Component<ProfileState> {
             await this.refreshSyncData(this.state.showSyncConflicts);
             await customAlert(
                 'Signed In',
-                'Your Kechimochi account is signed in on this device. You can sync again now.'
+                'Your AichiMochi account is signed in on this device. You can sync again now.'
             );
         } catch (error) {
             await this.showEnableSyncError(error);
@@ -2133,7 +2133,7 @@ export class ProfileView extends Component<ProfileState> {
             if (isNotSignedInError(message)) {
                 await customAlert(
                     'Sign In Needed',
-                    'This device is no longer signed in to your Kechimochi account. Use Sign in in the Cloud Sync card, then try syncing again.'
+                    'This device is no longer signed in to your AichiMochi account. Use Sign in in the Cloud Sync card, then try syncing again.'
                 );
                 await this.refreshSyncData(this.state.showSyncConflicts);
                 return;
@@ -2230,7 +2230,7 @@ export class ProfileView extends Component<ProfileState> {
 
         const session = await showAuthModal({
             initialEmail: this.state.syncStatus?.account_email || null,
-            description: 'Sign in with your Kechimochi account to continue.',
+            description: 'Sign in with your AichiMochi account to continue.',
         });
         if (!session) {
             return false;
@@ -2242,8 +2242,8 @@ export class ProfileView extends Component<ProfileState> {
     private async handleSignOut() {
         const syncStatus = this.state.syncStatus;
         const message = syncStatus?.sync_profile_id
-            ? 'Signing out will unlink this device from its cloud sync profile and remove saved Kechimochi account credentials from this device. Your local media, logs, and milestones will stay on this installation.'
-            : 'Signing out will remove the saved Kechimochi account session from this device.';
+            ? 'Signing out will unlink this device from its cloud sync profile and remove saved AichiMochi account credentials from this device. Your local media, logs, and milestones will stay on this installation.'
+            : 'Signing out will remove the saved AichiMochi account session from this device.';
 
         if (!(await customConfirm('Sign Out', message, 'btn-danger', 'Sign out'))) {
             return;
@@ -2266,7 +2266,7 @@ export class ProfileView extends Component<ProfileState> {
     private async handleDeleteAccount() {
         if (!(await customConfirm(
             'Delete Account',
-            'This will permanently delete your Kechimochi account and all of its cloud sync data. Your local media, logs, and milestones on this device will be kept.',
+            'This will permanently delete your AichiMochi account and all of its cloud sync data. Your local media, logs, and milestones on this device will be kept.',
             'btn-danger',
             'Continue'
         ))) {
@@ -2276,7 +2276,7 @@ export class ProfileView extends Component<ProfileState> {
         const password = await customPrompt(
             'Confirm Account Deletion',
             '',
-            'Enter your Kechimochi account password to permanently delete your account and cloud data.',
+            'Enter your AichiMochi account password to permanently delete your account and cloud data.',
             {
                 inputType: 'password',
                 confirmButtonClass: 'btn-danger',
@@ -2294,13 +2294,13 @@ export class ProfileView extends Component<ProfileState> {
         try {
             await this.withBlockingStatus(
                 'Deleting Account',
-                'Deleting your cloud data and Kechimochi account...',
+                'Deleting your cloud data and AichiMochi account...',
                 () => deleteAccount(password)
             );
             await this.refreshSyncData(false);
             await customAlert(
                 'Account Deleted',
-                'Your Kechimochi account and cloud data have been permanently deleted. Your local library data is unchanged.'
+                'Your AichiMochi account and cloud data have been permanently deleted. Your local library data is unchanged.'
             );
         } catch (error) {
             await customAlert('Delete Account Error', `Failed to delete account: ${stringifyError(error)}`);

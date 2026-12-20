@@ -226,7 +226,7 @@
 			path = kechimochi_iOS;
 			sourceTree = "<group>";
 		};
-		"TEMP_DE4C5AF1-A171-4F05-B03E-4FAFA7884887" /* x86_64 */ = {
+		"TEMP_CCB4370F-0AE3-43FD-AFDA-19D6BE0F9342" /* x86_64 */ = {
 			isa = PBXGroup;
 			children = (
 			);

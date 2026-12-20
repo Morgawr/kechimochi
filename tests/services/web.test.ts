@@ -245,7 +245,7 @@ describe('WebServices', () => {
     });
 
     it('loads startup lock failures from the web server', async () => {
-        const startupError = 'Unable to obtain unique lock. Some other process is already running Kechimochi (pid=4242).';
+        const startupError = 'Unable to obtain unique lock. Some other process is already running AichiMochi (pid=4242).';
         fetchMock.mockResolvedValue(okJson(startupError));
 
         await expect(services.getStartupError()).resolves.toBe(startupError);

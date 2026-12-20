@@ -24,7 +24,7 @@ describe('modals/update.ts', () => {
         const overlay = document.querySelector('.modal-overlay') as HTMLElement;
         const releaseLink = overlay.querySelector('a') as HTMLAnchorElement;
 
-        expect(overlay.textContent).toContain('Kechimochi was updated to 1.2.3');
+        expect(overlay.textContent).toContain('AichiMochi was updated to 1.2.3');
         expect(overlay.textContent).toContain('Here is the latest changelog');
         expect(overlay.textContent).not.toContain('Make sure to back up your data');
         expect(overlay.innerHTML).toContain('<h4');

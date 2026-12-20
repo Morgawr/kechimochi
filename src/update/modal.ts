@@ -45,7 +45,7 @@ async function showUpdateModal(options: UpdateModalOptions): Promise<void> {
 
 export function showInstalledUpdateModal(version: string, releaseNotes: string): Promise<void> {
     return showUpdateModal({
-        title: `Kechimochi was updated to ${version}`,
+        title: `AichiMochi was updated to ${version}`,
         subtitle: 'Here is the latest changelog for this installed release.',
         releaseNotes,
     });

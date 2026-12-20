@@ -562,10 +562,10 @@ fn ensure_session_matches_linked_account(
     match sync_auth::load_account_uid(token_store)? {
         Some(uid) if uid == linked_uid => Ok(()),
         Some(_) => Err(
-            "This device's cloud profile belongs to a different Kechimochi account. Sign out and sign in with that account, or disconnect sync first."
+            "This device's cloud profile belongs to a different AichiMochi account. Sign out and sign in with that account, or disconnect sync first."
                 .to_string(),
         ),
-        None => Err("Sign in to your Kechimochi account to use cloud sync.".to_string()),
+        None => Err("Sign in to your AichiMochi account to use cloud sync.".to_string()),
     }
 }
 
@@ -1272,7 +1272,7 @@ async fn auth_sign_in(
         {
             sync_auth::sign_out(&app_dir, token_store.as_ref())?;
             return Err(
-                "This device's cloud profile belongs to a different Kechimochi account. Disconnect sync on this device before signing in with another account."
+                "This device's cloud profile belongs to a different AichiMochi account. Disconnect sync on this device before signing in with another account."
                     .to_string(),
             );
         }
@@ -1742,7 +1742,7 @@ pub fn run() {
                     ),
                     Err(err) => {
                         let error_message = format!(
-                            "Kechimochi could not open this database safely.\n\n{}\n\nUse a newer version of the app that supports this database schema.",
+                            "AichiMochi could not open this database safely.\n\n{}\n\nUse a newer version of the app that supports this database schema.",
                             err
                         );
 

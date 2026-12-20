@@ -37,9 +37,9 @@ interface AuthModalElements {
 function buildAuthModalMarkup(initialEmail: string): string {
     return `
         <form id="auth-modal-form" class="modal-content" style="max-width: 440px; width: min(92vw, 440px);" novalidate>
-            <h3 id="auth-modal-title" style="margin-bottom: 0.4rem;">Sign in to Kechimochi</h3>
+            <h3 id="auth-modal-title" style="margin-bottom: 0.4rem;">Sign in to AichiMochi</h3>
             <p id="auth-modal-description" style="margin: 0; color: var(--text-secondary); font-size: 0.9rem;">
-                Sign in with your Kechimochi account to sync your library across devices.
+                Sign in with your AichiMochi account to sync your library across devices.
             </p>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 1rem;">
                 <button type="button" class="btn btn-primary" id="auth-mode-signin" aria-pressed="true">Sign in</button>
@@ -139,11 +139,11 @@ export async function showAuthModal(options: AuthModalOptions = {}): Promise<Aut
             mode = nextMode;
             const isSignIn = mode === 'sign_in';
             els.titleEl.textContent = options.title
-                ?? (isSignIn ? 'Sign in to Kechimochi' : 'Create Kechimochi account');
+                ?? (isSignIn ? 'Sign in to AichiMochi' : 'Create AichiMochi account');
             els.descriptionEl.textContent = options.description
                 ?? (isSignIn
-                    ? 'Sign in with your Kechimochi account to sync your library across devices.'
-                    : 'Create a Kechimochi account to sync your library across devices.');
+                    ? 'Sign in with your AichiMochi account to sync your library across devices.'
+                    : 'Create a AichiMochi account to sync your library across devices.');
             els.signInTab.className = isSignIn ? 'btn btn-primary' : 'btn btn-ghost';
             els.signInTab.setAttribute('aria-pressed', String(isSignIn));
             els.signUpTab.className = isSignIn ? 'btn btn-ghost' : 'btn btn-primary';

@@ -266,7 +266,7 @@ describe('ProfileView', () => {
         view.render();
 
         await vi.waitFor(() => expect(container.textContent).toContain('test-user'));
-        expect(container.textContent).toContain('Kechimochi BETA VERSION 1.2.3');
+        expect(container.textContent).toContain('AichiMochi BETA VERSION 1.2.3');
     });
 
     it('should render profile picture preview when one exists', async () => {
@@ -503,7 +503,7 @@ describe('ProfileView', () => {
 
         expect(container.textContent).toContain('Unsynced Changes');
         expect(container.textContent).not.toContain('Unsynced local changes');
-        expect(container.textContent).not.toContain('Kechimochi account');
+        expect(container.textContent).not.toContain('AichiMochi account');
         expect(container.textContent).not.toContain('Device name');
         expect(container.textContent).not.toContain('Current installation');
         expect(container.querySelector('#profile-btn-replace-local-from-remote')).toBeNull();
@@ -1585,7 +1585,7 @@ describe('ProfileView', () => {
         expect(container.textContent).toContain('not-a-date');
     });
 
-    it('signs out a Kechimochi account that is not attached to a sync profile', async () => {
+    it('signs out a AichiMochi account that is not attached to a sync profile', async () => {
         vi.mocked(api.getSyncStatus).mockResolvedValue(buildSyncStatus({
             authenticated: true,
             account_email: 'sync@example.com',
@@ -1600,7 +1600,7 @@ describe('ProfileView', () => {
 
         await vi.waitFor(() => expect(modals.customConfirm).toHaveBeenCalledWith(
             'Sign Out',
-            'Signing out will remove the saved Kechimochi account session from this device.',
+            'Signing out will remove the saved AichiMochi account session from this device.',
             'btn-danger',
             'Sign out',
         ));

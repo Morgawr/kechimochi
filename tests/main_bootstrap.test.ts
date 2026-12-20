@@ -131,7 +131,7 @@ describe('main.ts bootstrap side effects', () => {
         await importMainWithFailingBootstrap(new Error('renderer failed'));
 
         await vi.waitFor(() => expect(document.getElementById('alert-body')?.textContent).toContain(
-            'Kechimochi failed to finish startup.',
+            'AichiMochi failed to finish startup.',
         ));
         expect(document.getElementById('alert-body')?.textContent).toContain('renderer failed');
         expect(loggerMock.error).toHaveBeenCalledWith('Failed to start application:', expect.any(Error));

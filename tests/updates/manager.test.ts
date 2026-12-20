@@ -246,7 +246,7 @@ describe('UpdateManager', () => {
         const manager = await initializeManager(services, { isFreshInstall: false });
         await manager.checkForUpdates({ manual: true });
 
-        expect(modals.customAlert).toHaveBeenCalledWith('Up to date', 'Kechimochi 1.0.0 is up to date.');
+        expect(modals.customAlert).toHaveBeenCalledWith('Up to date', 'AichiMochi 1.0.0 is up to date.');
     });
 
     it('fails silently for automatic checks but surfaces an error for manual checks', async () => {

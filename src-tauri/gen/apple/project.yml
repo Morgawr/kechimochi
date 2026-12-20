@@ -39,6 +39,7 @@ targets:
     info:
       path: kechimochi_iOS/Info.plist
       properties:
+        CFBundleDisplayName: AichiMochi
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]

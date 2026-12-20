@@ -634,7 +634,7 @@ describe('main.ts initialization', () => {
 
     it('should block startup and show a user-facing error when the database is unsupported', async () => {
         vi.mocked(api.getStartupError).mockResolvedValue(
-            'Kechimochi could not open this database safely.\n\nDatabase schema version 3 is newer than this app supports (2)'
+            'AichiMochi could not open this database safely.\n\nDatabase schema version 3 is newer than this app supports (2)'
         );
 
         const { App } = await import('../src/main');
@@ -680,16 +680,16 @@ describe('main.ts initialization', () => {
 
     it('should show lock owner details when another process owns the data directory', async () => {
         vi.mocked(api.getStartupError).mockResolvedValue(
-            'Unable to obtain unique lock. Some other process is already running Kechimochi (pid=4242).\n\nLock owner details:\npid=4242\nkind=web'
+            'Unable to obtain unique lock. Some other process is already running AichiMochi (pid=4242).\n\nLock owner details:\npid=4242\nkind=web'
         );
 
         const { App } = await import('../src/main');
         await App.start();
 
         expect(api.initializeUserDb).not.toHaveBeenCalled();
-        expect(document.querySelector('h1')?.textContent).toBe('Kechimochi is already running');
+        expect(document.querySelector('h1')?.textContent).toBe('AichiMochi is already running');
         expect(document.getElementById('alert-body')?.textContent).toContain(
-            'Some other process is already running Kechimochi (pid=4242)'
+            'Some other process is already running AichiMochi (pid=4242)'
         );
         expect(document.getElementById('alert-body')?.textContent).toContain('kind=web');
     });

@@ -70,7 +70,7 @@ function renderGroup(group: OrphanedMilestoneGroup, index: number): string {
             <ul class="database-recovery-milestones">${renderMilestones(group)}</ul>
 
             <fieldset class="database-recovery-actions">
-                <legend>What should Kechimochi do with this group?</legend>
+                <legend>What should AichiMochi do with this group?</legend>
                 <label>
                     <input type="radio" name="recovery-action-${index}" value="attach" />
                     <span>Attach to an existing media entry</span>
@@ -394,7 +394,7 @@ export function renderDatabaseRecoveryScreen(plan: DatabaseRecoveryPlan): void {
                     <h1 id="database-recovery-title">Some data needs your help</h1>
                     <p>
                         We have found these milestones without a parent. What do you want to do with
-                        them? Choose one action for each missing-title group. Kechimochi will create a
+                        them? Choose one action for each missing-title group. AichiMochi will create a
                         full safety backup before saving any recovery changes.
                     </p>
                 </header>

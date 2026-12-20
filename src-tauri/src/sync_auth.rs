@@ -1,4 +1,4 @@
-//! Kechimochi account authentication (Firebase Auth, email + password).
+//! AichiMochi account authentication (Firebase Auth, email + password).
 //!
 //! All calls go to the Firebase Auth REST API with `reqwest`, so the same code
 //! runs on desktop, Android and iOS without a native Firebase SDK. The signed-in
@@ -429,7 +429,7 @@ async fn lookup_user(config: &FirebaseConfig, id_token: &str) -> Result<LookupUs
         .users
         .into_iter()
         .next()
-        .ok_or_else(|| "Kechimochi account not found.".to_string())
+        .ok_or_else(|| "AichiMochi account not found.".to_string())
 }
 
 /// A valid ID token and the uid it belongs to, refreshing the stored session
@@ -442,7 +442,7 @@ pub async fn get_valid_id_token(
 ) -> Result<(String, String), String> {
     let session = token_store
         .load_session()?
-        .ok_or_else(|| "Sign in to your Kechimochi account to use cloud sync.".to_string())?;
+        .ok_or_else(|| "Sign in to your AichiMochi account to use cloud sync.".to_string())?;
     if let (Some(id_token), true) = (session.id_token.clone(), id_token_is_fresh(&session)) {
         return Ok((id_token, session.uid));
     }

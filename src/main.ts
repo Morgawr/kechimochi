@@ -84,12 +84,12 @@ type AppBootState = typeof APP_BOOT_STATES[keyof typeof APP_BOOT_STATES];
 
 function startupErrorHeading(message: string): string {
     if (message.startsWith('Unable to obtain unique lock')) {
-        return 'Kechimochi is already running';
+        return 'AichiMochi is already running';
     }
     if (message.includes('newer than this app supports')) {
         return 'Unsupported database version';
     }
-    return 'Unable to start Kechimochi';
+    return 'Unable to start AichiMochi';
 }
 
 function renderStartupErrorScreen(message: string): void {
@@ -126,13 +126,13 @@ function renderBootstrapFailureScreen(error: unknown): void {
 
     if (isUnsupportedSchemaError) {
         renderStartupErrorScreen(
-            `Kechimochi could not open this database safely.\n\n${message}\n\nUse a newer version of the app that supports this database schema.`
+            `AichiMochi could not open this database safely.\n\n${message}\n\nUse a newer version of the app that supports this database schema.`
         );
         return;
     }
 
     renderStartupErrorScreen(
-        `Kechimochi failed to finish startup.\n\n${message}\n\nCheck the terminal logs for the full error details.`
+        `AichiMochi failed to finish startup.\n\n${message}\n\nCheck the terminal logs for the full error details.`
     );
 }
 
@@ -450,7 +450,7 @@ export class App {
                 wizardOptions: { allowCreateNew: false, title: 'Import From Cloud' },
                 onNoProfiles: showNoCloudProfilesFoundAlert,
                 authModalOptions: {
-                    description: 'Sign in with your Kechimochi account to import an existing synced library.',
+                    description: 'Sign in with your AichiMochi account to import an existing synced library.',
                 },
             });
             if (selection?.action !== 'attach') {

@@ -64,7 +64,7 @@ export function formatBuildBadge(versionInfo: AppVersionInfo = getAppVersionInfo
 }
 
 export function formatProductVersionLabel(versionInfo: AppVersionInfo = getAppVersionInfo()): string {
-    return `Kechimochi ${formatBuildBadge(versionInfo)}`;
+    return `AichiMochi ${formatBuildBadge(versionInfo)}`;
 }
 
 export function getBundledReleaseNotes(): string {
