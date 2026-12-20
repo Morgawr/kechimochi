@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 /// Firebase project settings, read from the environment or a gitignored
 /// `.env.local` and compiled in. They identify the project; they are not
 /// secrets (Firebase security rules protect the data).
-const FIREBASE_ENV_KEYS: [(&str, &str); 3] = [
+const FIREBASE_ENV_KEYS: [(&str, &str); 2] = [
     (
         "KECHIMOCHI_FIREBASE_API_KEY",
         "KECHIMOCHI_BUNDLED_FIREBASE_API_KEY",
@@ -13,10 +13,6 @@ const FIREBASE_ENV_KEYS: [(&str, &str); 3] = [
     (
         "KECHIMOCHI_FIREBASE_PROJECT_ID",
         "KECHIMOCHI_BUNDLED_FIREBASE_PROJECT_ID",
-    ),
-    (
-        "KECHIMOCHI_FIREBASE_STORAGE_BUCKET",
-        "KECHIMOCHI_BUNDLED_FIREBASE_STORAGE_BUCKET",
     ),
 ];
 

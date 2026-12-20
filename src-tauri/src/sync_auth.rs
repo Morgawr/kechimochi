@@ -21,14 +21,11 @@ use crate::sync_state;
 const DEFAULT_IDENTITY_BASE_URL: &str = "https://identitytoolkit.googleapis.com/v1";
 const DEFAULT_TOKEN_BASE_URL: &str = "https://securetoken.googleapis.com/v1";
 const DEFAULT_FIRESTORE_BASE_URL: &str = "https://firestore.googleapis.com/v1";
-const DEFAULT_STORAGE_BASE_URL: &str = "https://firebasestorage.googleapis.com/v0";
 
 const ENV_API_KEY: &str = "KECHIMOCHI_FIREBASE_API_KEY";
 const ENV_PROJECT_ID: &str = "KECHIMOCHI_FIREBASE_PROJECT_ID";
-const ENV_STORAGE_BUCKET: &str = "KECHIMOCHI_FIREBASE_STORAGE_BUCKET";
 const ENV_AUTH_EMULATOR_HOST: &str = "FIREBASE_AUTH_EMULATOR_HOST";
 const ENV_FIRESTORE_EMULATOR_HOST: &str = "FIRESTORE_EMULATOR_HOST";
-const ENV_STORAGE_EMULATOR_HOST: &str = "FIREBASE_STORAGE_EMULATOR_HOST";
 const ENV_TEST_TOKEN_STORE_PATH: &str = "KECHIMOCHI_SYNC_TEST_TOKEN_STORE_PATH";
 
 const TOKEN_STORE_SERVICE: &str = "kechimochi.firebase-auth";
@@ -46,43 +43,32 @@ const APP_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PK
 pub struct FirebaseConfig {
     pub api_key: String,
     pub project_id: String,
-    pub storage_bucket: String,
     pub identity_base_url: String,
     pub token_base_url: String,
     pub firestore_base_url: String,
-    pub storage_base_url: String,
 }
 
 impl FirebaseConfig {
     /// Production endpoints for the given project.
-    pub fn new(api_key: &str, project_id: &str, storage_bucket: &str) -> Self {
+    pub fn new(api_key: &str, project_id: &str) -> Self {
         Self {
             api_key: api_key.to_string(),
             project_id: project_id.to_string(),
-            storage_bucket: storage_bucket.to_string(),
             identity_base_url: DEFAULT_IDENTITY_BASE_URL.to_string(),
             token_base_url: DEFAULT_TOKEN_BASE_URL.to_string(),
             firestore_base_url: DEFAULT_FIRESTORE_BASE_URL.to_string(),
-            storage_base_url: DEFAULT_STORAGE_BASE_URL.to_string(),
         }
     }
 
     /// Endpoints of a local Firebase Emulator Suite. The emulators accept any
     /// API key; a `demo-` project id keeps them from touching real resources.
-    pub fn for_emulators(
-        project_id: &str,
-        auth_host: &str,
-        firestore_host: &str,
-        storage_host: &str,
-    ) -> Self {
+    pub fn for_emulators(project_id: &str, auth_host: &str, firestore_host: &str) -> Self {
         Self {
             api_key: "emulator-api-key".to_string(),
             project_id: project_id.to_string(),
-            storage_bucket: format!("{project_id}.appspot.com"),
             identity_base_url: format!("http://{auth_host}/identitytoolkit.googleapis.com/v1"),
             token_base_url: format!("http://{auth_host}/securetoken.googleapis.com/v1"),
             firestore_base_url: format!("http://{firestore_host}/v1"),
-            storage_base_url: format!("http://{storage_host}/v0"),
         }
     }
 
@@ -98,23 +84,12 @@ impl FirebaseConfig {
             ENV_PROJECT_ID,
             option_env!("KECHIMOCHI_BUNDLED_FIREBASE_PROJECT_ID"),
         );
-        let storage_bucket = runtime_or_bundled(
-            ENV_STORAGE_BUCKET,
-            option_env!("KECHIMOCHI_BUNDLED_FIREBASE_STORAGE_BUCKET"),
-        );
 
         let auth_emulator = non_empty_env(ENV_AUTH_EMULATOR_HOST);
         let firestore_emulator = non_empty_env(ENV_FIRESTORE_EMULATOR_HOST);
-        let storage_emulator = non_empty_env(ENV_STORAGE_EMULATOR_HOST);
-        if let (Some(auth), Some(firestore), Some(storage)) =
-            (&auth_emulator, &firestore_emulator, &storage_emulator)
-        {
+        if let (Some(auth), Some(firestore)) = (&auth_emulator, &firestore_emulator) {
             let project_id = project_id.unwrap_or_else(|| "demo-kechimochi".to_string());
-            let mut config = Self::for_emulators(&project_id, auth, firestore, storage);
-            if let Some(bucket) = storage_bucket {
-                config.storage_bucket = bucket;
-            }
-            return Ok(config);
+            return Ok(Self::for_emulators(&project_id, auth, firestore));
         }
 
         let (Some(api_key), Some(project_id)) = (api_key, project_id) else {
@@ -123,9 +98,7 @@ impl FirebaseConfig {
                     .to_string(),
             );
         };
-        let storage_bucket =
-            storage_bucket.unwrap_or_else(|| format!("{project_id}.firebasestorage.app"));
-        Ok(Self::new(&api_key, &project_id, &storage_bucket))
+        Ok(Self::new(&api_key, &project_id))
     }
 }
 
@@ -846,19 +819,13 @@ pub(crate) mod tests {
 
     #[test]
     fn emulator_config_uses_emulator_hosts() {
-        let config = FirebaseConfig::for_emulators(
-            "demo-kechimochi",
-            "127.0.0.1:9099",
-            "127.0.0.1:8080",
-            "127.0.0.1:9199",
-        );
+        let config =
+            FirebaseConfig::for_emulators("demo-kechimochi", "127.0.0.1:9099", "127.0.0.1:8080");
         assert_eq!(
             config.identity_base_url,
             "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1"
         );
         assert_eq!(config.firestore_base_url, "http://127.0.0.1:8080/v1");
-        assert_eq!(config.storage_base_url, "http://127.0.0.1:9199/v0");
-        assert_eq!(config.storage_bucket, "demo-kechimochi.appspot.com");
     }
 
     #[test]
@@ -876,7 +843,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn missing_session_asks_the_user_to_sign_in() {
-        let config = FirebaseConfig::new("key", "project", "bucket");
+        let config = FirebaseConfig::new("key", "project");
         let error = get_valid_id_token(&config, &MemoryTokenStore::default())
             .await
             .unwrap_err();
@@ -886,7 +853,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn fresh_cached_token_is_used_without_a_request() {
         // Unroutable endpoints: any network call would fail the test.
-        let mut config = FirebaseConfig::new("key", "project", "bucket");
+        let mut config = FirebaseConfig::new("key", "project");
         config.token_base_url = "http://127.0.0.1:9/never".to_string();
         let store = MemoryTokenStore::signed_in("uid-1", "a@example.com");
         let (token, uid) = get_valid_id_token(&config, &store).await.unwrap();

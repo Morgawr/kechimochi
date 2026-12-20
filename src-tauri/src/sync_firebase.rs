@@ -1,13 +1,25 @@
-//! Firebase storage backend for cloud sync.
+//! Firebase backend for cloud sync, using only Firestore so it runs on the
+//! free (Spark) plan.
 //!
-//! Layout, all scoped to the signed-in user's uid (see `firestore.rules` and
-//! `storage.rules`):
+//! Layout, all scoped to the signed-in user's uid (see `firestore.rules`):
 //!
-//! - Firestore `users/{uid}/profiles/{profileId}`: the profile manifest. Writes
-//!   are compare-and-swap on the document's `updateTime`.
-//! - Storage `users/{uid}/profiles/{profileId}/snapshots/{snapshotId}.json.gz`:
-//!   immutable gzipped snapshots.
-//! - Storage `users/{uid}/blobs/{sha256}`: content-addressed cover images.
+//! - `users/{uid}/profiles/{profileId}`: the profile manifest. Writes are
+//!   compare-and-swap on the document's `updateTime`.
+//! - `users/{uid}/snapshots/{profileId}.{snapshotId}`: an immutable gzipped
+//!   snapshot, stored as a chunked object (below). Only the newest few per
+//!   profile are kept. The collection is flat because a snapshot is uploaded
+//!   before its profile's manifest document exists.
+//! - `users/{uid}/blobs/{sha256}`: a content-addressed cover image, stored as a
+//!   chunked object.
+//!
+//! A chunked object is a metadata document (`size`, `sha256`, `chunk_count`,
+//! `content_type`, `complete`) plus `chunks/{00000…}` documents holding up to
+//! [`CHUNK_BYTES`] each, which keeps every document under Firestore's 1 MiB
+//! limit. The metadata document is written first with `complete: false`, then
+//! the chunks, then `complete: true`: readers ignore incomplete objects, and
+//! every chunk always has a listable parent, so deletion and pruning also find
+//! leftovers of interrupted uploads (users cannot list missing documents).
+//! Downloads check the size and SHA-256.
 //!
 //! Everything is plain HTTPS through `reqwest`, so desktop, Android and iOS share
 //! this code and no native Firebase SDK is needed.
@@ -16,6 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use futures::StreamExt;
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
@@ -37,11 +51,22 @@ const HTTP_REQUEST_TIMEOUT_SECS: u64 = 300;
 const MAX_JSON_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SNAPSHOT_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
-const FIRESTORE_PAGE_SIZE: &str = "100";
-const STORAGE_PAGE_SIZE: &str = "1000";
+const FIRESTORE_PAGE_SIZE: &str = "300";
 const MANIFEST_FIELD: &str = "manifest_json";
 const SNAPSHOT_CONTENT_TYPE: &str = "application/gzip";
 const BLOB_CONTENT_TYPE: &str = "application/octet-stream";
+/// Raw bytes per chunk document (Firestore documents are capped at 1 MiB).
+const CHUNK_BYTES: usize = 768 * 1024;
+/// Chunks per commit: keeps each request (base64-encoded) well under 10 MiB.
+const CHUNKS_PER_COMMIT: usize = 4;
+/// Chunks per batchGet: keeps each response under `MAX_JSON_RESPONSE_BYTES`.
+const CHUNKS_PER_READ: usize = 8;
+/// Firestore allows 500 writes per commit.
+const DELETES_PER_COMMIT: usize = 400;
+/// Snapshots kept per profile besides the one the manifest points at.
+const SNAPSHOTS_TO_KEEP: usize = 3;
+/// Field mask that matches no field, for listings that only need names.
+const NAMES_ONLY_MASK: &str = "names_only_no_such_field";
 
 #[derive(Debug, Clone)]
 pub struct FirebaseSyncClient {
@@ -71,6 +96,14 @@ impl FirebaseHttpError {
         ) || self.status == StatusCode::PRECONDITION_FAILED
             || self.status == StatusCode::CONFLICT
     }
+
+    fn local(message: String) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            api_status: None,
+            message,
+        }
+    }
 }
 
 impl From<FirebaseHttpError> for String {
@@ -97,22 +130,21 @@ struct FirestoreListResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct StorageObject {
-    name: String,
+struct BatchGetEntry {
     #[serde(default)]
-    size: Option<Value>,
-    #[serde(default, rename = "contentType")]
-    content_type: Option<String>,
+    found: Option<FirestoreDocument>,
     #[serde(default)]
-    updated: Option<String>,
+    missing: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct StorageListResponse {
-    #[serde(default)]
-    items: Vec<StorageObject>,
-    #[serde(default, rename = "nextPageToken")]
-    next_page_token: Option<String>,
+/// The metadata document of a chunked object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StoredObject {
+    metadata: RemoteObjectMetadata,
+    size: usize,
+    sha256: String,
+    chunk_count: usize,
+    complete: bool,
 }
 
 impl FirebaseSyncClient {
@@ -144,28 +176,22 @@ impl FirebaseSyncClient {
         )
     }
 
-    fn profiles_collection_url(&self, uid: &str) -> String {
-        format!("{}/users/{uid}/profiles", self.documents_root())
-    }
-
-    fn profile_document_url(&self, uid: &str, profile_id: &str) -> String {
-        format!("{}/{profile_id}", self.profiles_collection_url(uid))
-    }
-
-    fn storage_objects_url(&self) -> String {
+    /// Full resource name of a document, as used in request bodies.
+    fn document_name(&self, path: &str) -> String {
         format!(
-            "{}/b/{}/o",
-            self.config.storage_base_url.trim_end_matches('/'),
-            self.config.storage_bucket
+            "projects/{}/databases/(default)/documents/{path}",
+            self.config.project_id
         )
     }
 
-    fn storage_object_url(&self, object_name: &str) -> String {
-        format!(
-            "{}/{}",
-            self.storage_objects_url(),
-            encode_object_name(object_name)
-        )
+    fn document_url(&self, path: &str) -> String {
+        format!("{}/{path}", self.documents_root())
+    }
+
+    /// Document path relative to the database root (`users/…`).
+    fn relative_path<'n>(&self, document_name: &'n str) -> &'n str {
+        let prefix = self.document_name("");
+        document_name.strip_prefix(&prefix).unwrap_or(document_name)
     }
 
     // ── HTTP ────────────────────────────────────────────────────────────────
@@ -215,8 +241,11 @@ impl FirebaseSyncClient {
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| String::from_utf8_lossy(&body).trim().to_string());
-        let message = match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => format!(
+        let message = match (status, api_status.as_deref()) {
+            (StatusCode::TOO_MANY_REQUESTS, _) | (_, Some("RESOURCE_EXHAUSTED")) => format!(
+                "The cloud sync quota for today is used up. Sync will work again after the daily reset. {detail}"
+            ),
+            (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _) => format!(
                 "Firebase refused access ({status}). Sign out and sign in again if this persists. {detail}"
             ),
             _ => format!("Firebase request failed ({status}): {detail}"),
@@ -246,89 +275,64 @@ impl FirebaseSyncClient {
         })
     }
 
-    // ── Firestore manifests ─────────────────────────────────────────────────
-
-    async fn get_manifest_document(
+    /// Applies `writes` atomically; returns the commit time.
+    async fn commit(
         &self,
-        uid: &str,
         id_token: &str,
-        profile_id: &str,
-    ) -> Result<Option<RemoteManifestFile>, String> {
-        validate_path_segment("profile id", profile_id)?;
-        let url = self.profile_document_url(uid, profile_id);
+        writes: Vec<Value>,
+    ) -> Result<String, FirebaseHttpError> {
+        let url = format!("{}:commit", self.documents_root());
+        let response: Value = self
+            .send_json(
+                Method::POST,
+                &url,
+                id_token,
+                Some(&json!({ "writes": writes })),
+            )
+            .await?;
+        Ok(response
+            .get("commitTime")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    async fn get_document(
+        &self,
+        id_token: &str,
+        path: &str,
+    ) -> Result<Option<FirestoreDocument>, String> {
         match self
-            .send_json::<FirestoreDocument>(Method::GET, &url, id_token, None)
+            .send_json::<FirestoreDocument>(Method::GET, &self.document_url(path), id_token, None)
             .await
         {
-            Ok(document) => parse_manifest_document(document, profile_id).map(Some),
+            Ok(document) => Ok(Some(document)),
             Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
 
-    async fn write_manifest_document(
+    /// Lists a collection. With `names_only` the documents carry no fields.
+    async fn list_collection(
         &self,
-        uid: &str,
         id_token: &str,
-        manifest: &RemoteSyncManifest,
-        expected_update_time: Option<&str>,
-    ) -> Result<(), FirebaseHttpError> {
-        validate_path_segment("profile id", &manifest.profile_id).map_err(|message| {
-            FirebaseHttpError {
-                status: StatusCode::BAD_REQUEST,
-                api_status: None,
-                message,
-            }
-        })?;
-        let manifest_json = serde_json::to_string(manifest).map_err(|e| FirebaseHttpError {
-            status: StatusCode::BAD_REQUEST,
-            api_status: None,
-            message: e.to_string(),
-        })?;
-        // The precondition goes through `documents:commit`: it is applied
-        // atomically with the write, and (unlike PATCH query parameters) the
-        // emulator honours it too.
-        let precondition = match expected_update_time {
-            Some(update_time) => json!({ "updateTime": update_time }),
-            None => json!({ "exists": false }),
-        };
-        let body = json!({
-            "writes": [{
-                "update": {
-                    "name": format!(
-                        "projects/{}/databases/(default)/documents/users/{uid}/profiles/{}",
-                        self.config.project_id, manifest.profile_id
-                    ),
-                    "fields": {
-                        MANIFEST_FIELD: { "stringValue": manifest_json },
-                        "remote_generation": { "integerValue": manifest.remote_generation.to_string() },
-                        "snapshot_id": { "stringValue": manifest.snapshot_id },
-                        "updated_at": { "stringValue": manifest.updated_at },
-                    }
-                },
-                "currentDocument": precondition,
-            }]
-        });
-        let commit_url = format!("{}:commit", self.documents_root());
-        self.send_json::<Value>(Method::POST, &commit_url, id_token, Some(&body))
-            .await
-            .map(|_| ())
-    }
-
-    async fn list_manifest_documents(
-        &self,
-        uid: &str,
-        id_token: &str,
+        collection_path: &str,
+        names_only: bool,
     ) -> Result<Vec<FirestoreDocument>, String> {
         let mut documents = Vec::new();
         let mut page_token: Option<String> = None;
         loop {
             let mut url =
-                Url::parse(&self.profiles_collection_url(uid)).map_err(|e| e.to_string())?;
-            url.query_pairs_mut()
-                .append_pair("pageSize", FIRESTORE_PAGE_SIZE);
-            if let Some(token) = page_token.as_deref() {
-                url.query_pairs_mut().append_pair("pageToken", token);
+                Url::parse(&self.document_url(collection_path)).map_err(|e| e.to_string())?;
+            {
+                let mut query = url.query_pairs_mut();
+                query.append_pair("pageSize", FIRESTORE_PAGE_SIZE);
+                if names_only {
+                    query.append_pair("mask.fieldPaths", NAMES_ONLY_MASK);
+                }
+                if let Some(token) = page_token.as_deref() {
+                    query.append_pair("pageToken", token);
+                }
             }
             let page: FirestoreListResponse = match self
                 .send_json(Method::GET, url.as_str(), id_token, None)
@@ -347,111 +351,236 @@ impl FirebaseSyncClient {
         Ok(documents)
     }
 
-    // ── Storage objects ─────────────────────────────────────────────────────
+    async fn delete_documents(&self, id_token: &str, paths: &[String]) -> Result<(), String> {
+        for batch in paths.chunks(DELETES_PER_COMMIT) {
+            let writes = batch
+                .iter()
+                .map(|path| json!({ "delete": self.document_name(path) }))
+                .collect();
+            self.commit(id_token, writes).await?;
+        }
+        Ok(())
+    }
+
+    // ── Firestore manifests ─────────────────────────────────────────────────
+
+    async fn get_manifest_document(
+        &self,
+        uid: &str,
+        id_token: &str,
+        profile_id: &str,
+    ) -> Result<Option<RemoteManifestFile>, String> {
+        validate_path_segment("profile id", profile_id)?;
+        match self
+            .get_document(id_token, &profile_path(uid, profile_id))
+            .await?
+        {
+            Some(document) => parse_manifest_document(document, profile_id).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn write_manifest_document(
+        &self,
+        uid: &str,
+        id_token: &str,
+        manifest: &RemoteSyncManifest,
+        expected_update_time: Option<&str>,
+    ) -> Result<(), FirebaseHttpError> {
+        validate_path_segment("profile id", &manifest.profile_id)
+            .map_err(FirebaseHttpError::local)?;
+        let manifest_json =
+            serde_json::to_string(manifest).map_err(|e| FirebaseHttpError::local(e.to_string()))?;
+        // The precondition goes through `documents:commit`: it is applied
+        // atomically with the write, and (unlike PATCH query parameters) the
+        // emulator honours it too.
+        let precondition = match expected_update_time {
+            Some(update_time) => json!({ "updateTime": update_time }),
+            None => json!({ "exists": false }),
+        };
+        let write = json!({
+            "update": {
+                "name": self.document_name(&profile_path(uid, &manifest.profile_id)),
+                "fields": {
+                    MANIFEST_FIELD: { "stringValue": manifest_json },
+                    "remote_generation": { "integerValue": manifest.remote_generation.to_string() },
+                    "snapshot_id": { "stringValue": manifest.snapshot_id },
+                    "updated_at": { "stringValue": manifest.updated_at },
+                }
+            },
+            "currentDocument": precondition,
+        });
+        self.commit(id_token, vec![write]).await.map(|_| ())
+    }
+
+    // ── Chunked objects ─────────────────────────────────────────────────────
 
     async fn object_metadata(
         &self,
         id_token: &str,
-        object_name: &str,
-    ) -> Result<Option<RemoteObjectMetadata>, String> {
-        match self
-            .send_json::<StorageObject>(
-                Method::GET,
-                &self.storage_object_url(object_name),
-                id_token,
-                None,
-            )
-            .await
-        {
-            Ok(object) => Ok(Some(object_metadata(object))),
-            Err(error) if error.is_not_found() => Ok(None),
-            Err(error) => Err(error.into()),
+        path: &str,
+    ) -> Result<Option<StoredObject>, String> {
+        match self.get_document(id_token, path).await? {
+            Some(document) => {
+                parse_stored_object(document, path).map(|object| object.complete.then_some(object))
+            }
+            None => Ok(None),
         }
     }
 
     async fn upload_object(
         &self,
         id_token: &str,
-        object_name: &str,
-        bytes: Vec<u8>,
+        path: &str,
+        bytes: &[u8],
         content_type: &str,
     ) -> Result<RemoteObjectMetadata, String> {
-        let mut url = Url::parse(&self.storage_objects_url()).map_err(|e| e.to_string())?;
-        url.query_pairs_mut()
-            .append_pair("uploadType", "media")
-            .append_pair("name", object_name);
-        let response = self
-            .send(
-                Method::POST,
-                url.as_str(),
-                id_token,
-                Some((bytes, content_type)),
-                MAX_JSON_RESPONSE_BYTES,
-            )
-            .await
-            .map_err(String::from)?;
-        let object: StorageObject = serde_json::from_slice(&response)
-            .map_err(|e| format!("Unexpected Firebase Storage response: {e}"))?;
-        Ok(object_metadata(object))
+        let chunks: Vec<&[u8]> = bytes.chunks(CHUNK_BYTES).collect();
+        let sha256 = compute_sha256_hex(bytes);
+        let metadata_write = |complete: bool| {
+            json!({
+                "update": {
+                    "name": self.document_name(path),
+                    "fields": {
+                        "size": { "integerValue": bytes.len().to_string() },
+                        "sha256": { "stringValue": sha256 },
+                        "chunk_count": { "integerValue": chunks.len().to_string() },
+                        "content_type": { "stringValue": content_type },
+                        "complete": { "booleanValue": complete },
+                    }
+                }
+            })
+        };
+        self.commit(id_token, vec![metadata_write(false)]).await?;
+
+        let mut index = 0usize;
+        for group in chunks.chunks(CHUNKS_PER_COMMIT) {
+            let mut writes = Vec::with_capacity(group.len());
+            for chunk in group {
+                writes.push(json!({
+                    "update": {
+                        "name": self.document_name(&chunk_path(path, index)),
+                        "fields": { "data": { "bytesValue": BASE64.encode(chunk) } },
+                    }
+                }));
+                index += 1;
+            }
+            self.commit(id_token, writes).await?;
+        }
+
+        let commit_time = self.commit(id_token, vec![metadata_write(true)]).await?;
+        Ok(object_metadata_for(
+            path,
+            bytes.len(),
+            content_type,
+            Some(commit_time).filter(|time| !time.is_empty()),
+        ))
     }
 
     async fn download_object(
         &self,
         id_token: &str,
-        object_name: &str,
+        path: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
-        let mut url =
-            Url::parse(&self.storage_object_url(object_name)).map_err(|e| e.to_string())?;
-        url.query_pairs_mut().append_pair("alt", "media");
-        self.send(Method::GET, url.as_str(), id_token, None, max_bytes)
-            .await
-            .map_err(String::from)
-    }
-
-    async fn delete_object(&self, id_token: &str, object_name: &str) -> Result<(), String> {
-        match self
-            .send(
-                Method::DELETE,
-                &self.storage_object_url(object_name),
-                id_token,
-                None,
-                MAX_JSON_RESPONSE_BYTES,
-            )
-            .await
-        {
-            Ok(_) => Ok(()),
-            Err(error) if error.is_not_found() => Ok(()),
-            Err(error) => Err(error.into()),
+        let object = self
+            .object_metadata(id_token, path)
+            .await?
+            .ok_or_else(|| format!("'{path}' was not found in the cloud"))?;
+        if object.size > max_bytes {
+            return Err(format!(
+                "'{path}' is {} bytes, over the {max_bytes} byte limit",
+                object.size
+            ));
         }
-    }
 
-    async fn list_objects(
-        &self,
-        id_token: &str,
-        prefix: &str,
-    ) -> Result<Vec<StorageObject>, String> {
-        let mut objects = Vec::new();
-        let mut page_token: Option<String> = None;
-        loop {
-            let mut url = Url::parse(&self.storage_objects_url()).map_err(|e| e.to_string())?;
-            url.query_pairs_mut()
-                .append_pair("prefix", prefix)
-                .append_pair("maxResults", STORAGE_PAGE_SIZE);
-            if let Some(token) = page_token.as_deref() {
-                url.query_pairs_mut().append_pair("pageToken", token);
-            }
-            let page: StorageListResponse = self
-                .send_json(Method::GET, url.as_str(), id_token, None)
+        let mut bytes = Vec::with_capacity(object.size);
+        let url = format!("{}:batchGet", self.documents_root());
+        let indices: Vec<usize> = (0..object.chunk_count).collect();
+        for group in indices.chunks(CHUNKS_PER_READ) {
+            let names: Vec<String> = group
+                .iter()
+                .map(|index| self.document_name(&chunk_path(path, *index)))
+                .collect();
+            let entries: Vec<BatchGetEntry> = self
+                .send_json(
+                    Method::POST,
+                    &url,
+                    id_token,
+                    Some(&json!({ "documents": names })),
+                )
                 .await
                 .map_err(String::from)?;
-            objects.extend(page.items);
-            match page.next_page_token.filter(|token| !token.is_empty()) {
-                Some(token) => page_token = Some(token),
-                None => break,
+            let mut found = BTreeMap::new();
+            for entry in entries {
+                if let Some(missing) = entry.missing {
+                    return Err(format!("'{path}' is incomplete in the cloud ({missing})"));
+                }
+                if let Some(document) = entry.found {
+                    found.insert(document.name.clone(), decode_chunk(&document)?);
+                }
+            }
+            for name in &names {
+                let chunk = found
+                    .remove(name)
+                    .ok_or_else(|| format!("'{path}' is incomplete in the cloud"))?;
+                if bytes.len() + chunk.len() > object.size {
+                    return Err(format!("'{path}' is larger than its recorded size"));
+                }
+                bytes.extend_from_slice(&chunk);
             }
         }
-        Ok(objects)
+
+        if bytes.len() != object.size {
+            return Err(format!("'{path}' is incomplete in the cloud"));
+        }
+        let actual = compute_sha256_hex(&bytes);
+        if actual != object.sha256 {
+            return Err(format!(
+                "'{path}' failed its integrity check (expected {}, got {actual})",
+                object.sha256
+            ));
+        }
+        Ok(bytes)
+    }
+
+    /// Deletes an object's metadata document and all of its chunks, including
+    /// leftovers from an interrupted upload.
+    async fn delete_object(&self, id_token: &str, path: &str) -> Result<(), String> {
+        let mut paths: Vec<String> = self
+            .list_collection(id_token, &format!("{path}/chunks"), true)
+            .await?
+            .iter()
+            .map(|document| self.relative_path(&document.name).to_string())
+            .collect();
+        // Metadata last, mirroring the upload order.
+        paths.push(path.to_string());
+        self.delete_documents(id_token, &paths).await
+    }
+
+    /// Keeps the newest [`SNAPSHOTS_TO_KEEP`] snapshots of a profile plus any
+    /// in `keep`, and deletes the rest. Best effort: storage is only reclaimed.
+    async fn prune_snapshots(&self, uid: &str, id_token: &str, profile_id: &str, keep: &[&str]) {
+        let collection = snapshots_collection(uid);
+        let prefix = format!("{profile_id}.");
+        let Ok(documents) = self.list_collection(id_token, &collection, true).await else {
+            return;
+        };
+        let snapshots: Vec<(String, String)> = documents
+            .iter()
+            .filter_map(|document| {
+                let snapshot_id = document_id(&document.name).strip_prefix(&prefix)?;
+                Some((
+                    snapshot_id.to_string(),
+                    document.update_time.clone().unwrap_or_default(),
+                ))
+            })
+            .collect();
+        for snapshot_id in snapshots_to_prune(snapshots, keep, SNAPSHOTS_TO_KEEP) {
+            let _ = self
+                .delete_object(id_token, &format!("{collection}/{prefix}{snapshot_id}"))
+                .await;
+        }
     }
 
     // ── Operations used by the sync engine ─────────────────────────────────
@@ -462,7 +591,10 @@ impl FirebaseSyncClient {
     ) -> Result<Vec<RemoteManifestFile>, String> {
         let (id_token, uid) = self.credentials(token_store).await?;
         let mut manifests = Vec::new();
-        for document in self.list_manifest_documents(&uid, &id_token).await? {
+        for document in self
+            .list_collection(&id_token, &profiles_collection(&uid), false)
+            .await?
+        {
             let profile_id = document_id(&document.name).to_string();
             let manifest = parse_manifest_document(document, &profile_id)?;
             validate_remote_manifest_compatibility(&manifest.manifest)?;
@@ -553,23 +685,37 @@ impl FirebaseSyncClient {
         snapshot: &SyncSnapshot,
     ) -> Result<UploadedSnapshot, String> {
         let (id_token, uid) = self.credentials(token_store).await?;
-        let object_name = snapshot_object_name(&uid, profile_id, &snapshot.snapshot_id)?;
+        let path = snapshot_path(&uid, profile_id, &snapshot.snapshot_id)?;
         let archive = archive_snapshot(snapshot)?;
         // Snapshots are immutable and named by id: an existing object is this one.
-        if let Some(file) = self.object_metadata(&id_token, &object_name).await? {
-            return Ok(UploadedSnapshot {
-                file,
-                snapshot_sha256: archive.sha256,
-            });
+        let file = match self.object_metadata(&id_token, &path).await? {
+            Some(existing) => existing.metadata,
+            None => {
+                self.upload_object(
+                    &id_token,
+                    &path,
+                    &archive.gzipped_bytes,
+                    SNAPSHOT_CONTENT_TYPE,
+                )
+                .await?
+            }
+        };
+
+        // Never prune the snapshot the manifest currently points at: other
+        // devices may still be downloading it.
+        let current = self
+            .get_manifest_document(&uid, &id_token, profile_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|manifest| manifest.manifest.snapshot_id);
+        let mut keep = vec![snapshot.snapshot_id.as_str()];
+        if let Some(current) = current.as_deref() {
+            keep.push(current);
         }
-        let file = self
-            .upload_object(
-                &id_token,
-                &object_name,
-                archive.gzipped_bytes,
-                SNAPSHOT_CONTENT_TYPE,
-            )
-            .await?;
+        self.prune_snapshots(&uid, &id_token, profile_id, &keep)
+            .await;
+
         Ok(UploadedSnapshot {
             file,
             snapshot_sha256: archive.sha256,
@@ -584,9 +730,9 @@ impl FirebaseSyncClient {
         expected_sha256: &str,
     ) -> Result<SyncSnapshot, String> {
         let (id_token, uid) = self.credentials(token_store).await?;
-        let object_name = snapshot_object_name(&uid, profile_id, snapshot_id)?;
+        let path = snapshot_path(&uid, profile_id, snapshot_id)?;
         let bytes = self
-            .download_object(&id_token, &object_name, MAX_SNAPSHOT_ARCHIVE_BYTES)
+            .download_object(&id_token, &path, MAX_SNAPSHOT_ARCHIVE_BYTES)
             .await
             .map_err(|e| format!("Failed to download snapshot '{snapshot_id}': {e}"))?;
         parse_archived_snapshot(&bytes, expected_sha256)
@@ -597,16 +743,22 @@ impl FirebaseSyncClient {
         token_store: &dyn SecureTokenStore,
     ) -> Result<BTreeMap<String, RemoteObjectMetadata>, String> {
         let (id_token, uid) = self.credentials(token_store).await?;
-        let prefix = blob_prefix(&uid);
-        Ok(self
-            .list_objects(&id_token, &prefix)
+        let mut files = BTreeMap::new();
+        for document in self
+            .list_collection(&id_token, &blobs_collection(&uid), false)
             .await?
-            .into_iter()
-            .filter_map(|object| {
-                let hash = object.name.strip_prefix(&prefix)?.to_string();
-                is_sha256_hex(&hash).then(|| (hash, object_metadata(object)))
-            })
-            .collect())
+        {
+            let path = self.relative_path(&document.name).to_string();
+            let hash = document_id(&path).to_string();
+            if !is_sha256_hex(&hash) {
+                continue;
+            }
+            let object = parse_stored_object(document, &path)?;
+            if object.complete {
+                files.insert(hash, object.metadata);
+            }
+        }
+        Ok(files)
     }
 
     async fn upload_blob_impl(
@@ -627,13 +779,13 @@ impl FirebaseSyncClient {
             ));
         }
         let (id_token, uid) = self.credentials(token_store).await?;
-        let object_name = format!("{}{sha256}", blob_prefix(&uid));
+        let path = format!("{}/{sha256}", blobs_collection(&uid));
         if check_existing {
-            if let Some(existing) = self.object_metadata(&id_token, &object_name).await? {
-                return Ok(existing);
+            if let Some(existing) = self.object_metadata(&id_token, &path).await? {
+                return Ok(existing.metadata);
             }
         }
-        self.upload_object(&id_token, &object_name, bytes.to_vec(), BLOB_CONTENT_TYPE)
+        self.upload_object(&id_token, &path, bytes, BLOB_CONTENT_TYPE)
             .await
     }
 
@@ -644,49 +796,44 @@ impl FirebaseSyncClient {
         max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
         let (id_token, uid) = self.credentials(token_store).await?;
-        if !object_id.starts_with(&blob_prefix(&uid)) {
-            return Err(format!(
-                "'{object_id}' is not one of this account's cover blobs"
-            ));
+        let hash = object_id
+            .strip_prefix(&format!("{}/", blobs_collection(&uid)))
+            .filter(|hash| is_sha256_hex(hash))
+            .ok_or_else(|| format!("'{object_id}' is not one of this account's cover blobs"))?;
+        let bytes = self
+            .download_object(
+                &id_token,
+                object_id,
+                max_bytes.min(MAX_SYNC_COVER_BLOB_BYTES),
+            )
+            .await?;
+        // Content-addressed: the name must match the content too.
+        if compute_sha256_hex(&bytes) != hash {
+            return Err(format!("Cover blob '{hash}' failed its integrity check"));
         }
-        self.download_object(
-            &id_token,
-            object_id,
-            max_bytes.min(MAX_SYNC_COVER_BLOB_BYTES),
-        )
-        .await
+        Ok(bytes)
     }
 
-    /// Removes every manifest document and storage object that belongs to the
-    /// signed-in account. Run before deleting the account itself.
+    /// Removes every document that belongs to the signed-in account: manifests,
+    /// snapshots and cover blobs. Run before deleting the account itself.
     pub async fn delete_all_account_data(
         &self,
         token_store: &dyn SecureTokenStore,
     ) -> Result<(), String> {
         let (id_token, uid) = self.credentials(token_store).await?;
-        for object in self
-            .list_objects(&id_token, &format!("users/{uid}/"))
-            .await?
-        {
-            self.delete_object(&id_token, &object.name).await?;
-        }
-        for document in self.list_manifest_documents(&uid, &id_token).await? {
-            let profile_id = document_id(&document.name).to_string();
-            match self
-                .send(
-                    Method::DELETE,
-                    &self.profile_document_url(&uid, &profile_id),
-                    &id_token,
-                    None,
-                    MAX_JSON_RESPONSE_BYTES,
-                )
-                .await
-            {
-                Ok(_) => {}
-                Err(error) if error.is_not_found() => {}
-                Err(error) => return Err(error.into()),
+        for collection in [snapshots_collection(&uid), blobs_collection(&uid)] {
+            for object in self.list_collection(&id_token, &collection, true).await? {
+                let object_path = self.relative_path(&object.name).to_string();
+                self.delete_object(&id_token, &object_path).await?;
             }
         }
+        let profiles: Vec<String> = self
+            .list_collection(&id_token, &profiles_collection(&uid), true)
+            .await?
+            .iter()
+            .map(|profile| self.relative_path(&profile.name).to_string())
+            .collect();
+        self.delete_documents(&id_token, &profiles).await?;
         Ok(())
     }
 }
@@ -821,43 +968,128 @@ fn parse_manifest_document(
     })
 }
 
-fn object_metadata(object: StorageObject) -> RemoteObjectMetadata {
-    let size = object.size.map(|value| match value {
-        Value::String(text) => text,
-        other => other.to_string(),
-    });
-    RemoteObjectMetadata {
-        name: object
-            .name
-            .rsplit('/')
-            .next()
-            .unwrap_or(&object.name)
-            .to_string(),
-        id: object.name,
-        mime_type: object.content_type,
-        size,
-        modified_time: object.updated,
+fn integer_field(document: &FirestoreDocument, field: &str) -> Option<usize> {
+    let value = document.fields.get(field)?.get("integerValue")?;
+    match value {
+        Value::String(text) => text.parse().ok(),
+        Value::Number(number) => number.as_u64().and_then(|n| usize::try_from(n).ok()),
+        _ => None,
     }
+}
+
+fn string_field<'d>(document: &'d FirestoreDocument, field: &str) -> Option<&'d str> {
+    document.fields.get(field)?.get("stringValue")?.as_str()
+}
+
+/// Reads a chunked object's metadata document. `path` (`users/…`) becomes the
+/// object id, so a blob's id is `users/{uid}/blobs/{sha256}`.
+fn parse_stored_object(document: FirestoreDocument, path: &str) -> Result<StoredObject, String> {
+    let malformed = || format!("The cloud object '{path}' is malformed");
+    let size = integer_field(&document, "size").ok_or_else(malformed)?;
+    let chunk_count = integer_field(&document, "chunk_count").ok_or_else(malformed)?;
+    let sha256 = string_field(&document, "sha256")
+        .filter(|hash| is_sha256_hex(hash))
+        .ok_or_else(malformed)?
+        .to_string();
+    if chunk_count != size.div_ceil(CHUNK_BYTES) {
+        return Err(malformed());
+    }
+    let content_type = string_field(&document, "content_type").unwrap_or(BLOB_CONTENT_TYPE);
+    let complete = document
+        .fields
+        .get("complete")
+        .and_then(|value| value.get("booleanValue"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(StoredObject {
+        metadata: object_metadata_for(path, size, content_type, document.update_time.clone()),
+        size,
+        sha256,
+        chunk_count,
+        complete,
+    })
+}
+
+fn object_metadata_for(
+    path: &str,
+    size: usize,
+    content_type: &str,
+    modified_time: Option<String>,
+) -> RemoteObjectMetadata {
+    RemoteObjectMetadata {
+        id: path.to_string(),
+        name: document_id(path).to_string(),
+        mime_type: Some(content_type.to_string()),
+        size: Some(size.to_string()),
+        modified_time,
+    }
+}
+
+fn decode_chunk(document: &FirestoreDocument) -> Result<Vec<u8>, String> {
+    let encoded = document
+        .fields
+        .get("data")
+        .and_then(|value| value.get("bytesValue"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Cloud chunk '{}' is malformed", document.name))?;
+    BASE64
+        .decode(encoded)
+        .map_err(|e| format!("Cloud chunk '{}' is malformed: {e}", document.name))
+}
+
+/// Snapshot ids to delete: everything except the `keep_newest` most recently
+/// written and the ids in `keep`.
+fn snapshots_to_prune(
+    mut snapshots: Vec<(String, String)>,
+    keep: &[&str],
+    keep_newest: usize,
+) -> Vec<String> {
+    // RFC 3339 times from Firestore sort lexicographically; newest first.
+    snapshots.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    snapshots
+        .into_iter()
+        .skip(keep_newest)
+        .map(|(id, _)| id)
+        .filter(|id| !keep.contains(&id.as_str()))
+        .collect()
 }
 
 fn document_id(document_name: &str) -> &str {
     document_name.rsplit('/').next().unwrap_or(document_name)
 }
 
-fn blob_prefix(uid: &str) -> String {
-    format!("users/{uid}/blobs/")
+fn profiles_collection(uid: &str) -> String {
+    format!("users/{uid}/profiles")
 }
 
-fn snapshot_object_name(uid: &str, profile_id: &str, snapshot_id: &str) -> Result<String, String> {
+fn profile_path(uid: &str, profile_id: &str) -> String {
+    format!("{}/{profile_id}", profiles_collection(uid))
+}
+
+fn blobs_collection(uid: &str) -> String {
+    format!("users/{uid}/blobs")
+}
+
+fn snapshots_collection(uid: &str) -> String {
+    format!("users/{uid}/snapshots")
+}
+
+/// `.` never occurs in validated ids, so `{profileId}.{snapshotId}` is unambiguous.
+fn snapshot_path(uid: &str, profile_id: &str, snapshot_id: &str) -> Result<String, String> {
     validate_path_segment("profile id", profile_id)?;
     validate_path_segment("snapshot id", snapshot_id)?;
     Ok(format!(
-        "users/{uid}/profiles/{profile_id}/snapshots/{snapshot_id}.json.gz"
+        "{}/{profile_id}.{snapshot_id}",
+        snapshots_collection(uid)
     ))
 }
 
-/// Ids become path segments in Firestore and Storage, so keep them to a safe
-/// character set (sync ids are generated as `prof_…`/`snap_…` with UUIDs).
+fn chunk_path(object_path: &str, index: usize) -> String {
+    format!("{object_path}/chunks/{index:05}")
+}
+
+/// Ids become Firestore path segments, so keep them to a safe character set
+/// (sync ids are generated as `prof_…`/`snap_…` with UUIDs).
 fn validate_path_segment(label: &str, value: &str) -> Result<(), String> {
     let valid = !value.is_empty()
         && value.len() <= 128
@@ -876,20 +1108,6 @@ fn is_sha256_hex(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-/// Firebase Storage takes the whole object name as one URL path segment, so
-/// `/` is encoded too.
-fn encode_object_name(name: &str) -> String {
-    let mut encoded = String::with_capacity(name.len() * 3);
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
 }
 
 async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
@@ -914,12 +1132,12 @@ async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u
 mod tests {
     use super::*;
 
-    #[test]
-    fn object_names_are_encoded_as_one_segment() {
-        assert_eq!(
-            encode_object_name("users/u1/blobs/ab cd"),
-            "users%2Fu1%2Fblobs%2Fab%20cd"
-        );
+    fn meta_document(fields: Value) -> FirestoreDocument {
+        FirestoreDocument {
+            name: "projects/p/databases/(default)/documents/users/u/blobs/x".to_string(),
+            fields: serde_json::from_value(fields).unwrap(),
+            update_time: Some("2026-01-01T00:00:00Z".to_string()),
+        }
     }
 
     #[test]
@@ -928,7 +1146,15 @@ mod tests {
         assert!(validate_path_segment("id", "../other").is_err());
         assert!(validate_path_segment("id", "a/b").is_err());
         assert!(validate_path_segment("id", "").is_err());
-        assert!(snapshot_object_name("u", "prof_1", "snap/../../x").is_err());
+        assert!(snapshot_path("u", "prof_1", "snap/../../x").is_err());
+        assert_eq!(
+            snapshot_path("u", "prof_1", "snap_1").unwrap(),
+            "users/u/snapshots/prof_1.snap_1"
+        );
+        assert_eq!(
+            chunk_path("users/u/blobs/h", 7),
+            "users/u/blobs/h/chunks/00007"
+        );
     }
 
     #[test]
@@ -990,16 +1216,67 @@ mod tests {
     }
 
     #[test]
-    fn storage_objects_keep_the_full_path_as_id() {
-        let metadata = object_metadata(StorageObject {
-            name: "users/u/blobs/abc".to_string(),
-            size: Some(json!("12")),
-            content_type: Some(BLOB_CONTENT_TYPE.to_string()),
-            updated: None,
-        });
-        assert_eq!(metadata.id, "users/u/blobs/abc");
-        assert_eq!(metadata.name, "abc");
-        assert_eq!(metadata.size.as_deref(), Some("12"));
+    fn stored_objects_keep_the_full_path_as_id() {
+        let hash = compute_sha256_hex(b"twelve bytes");
+        let object = parse_stored_object(
+            meta_document(json!({
+                "size": { "integerValue": "12" },
+                "chunk_count": { "integerValue": "1" },
+                "sha256": { "stringValue": hash },
+                "content_type": { "stringValue": BLOB_CONTENT_TYPE },
+                "complete": { "booleanValue": true },
+            })),
+            "users/u/blobs/abc",
+        )
+        .unwrap();
+        assert_eq!(object.metadata.id, "users/u/blobs/abc");
+        assert_eq!(object.metadata.name, "abc");
+        assert_eq!(object.metadata.size.as_deref(), Some("12"));
+        assert_eq!(object.chunk_count, 1);
+        assert_eq!(object.sha256, hash);
+        assert!(object.complete);
+    }
+
+    #[test]
+    fn stored_objects_with_inconsistent_chunk_counts_are_rejected() {
+        let hash = compute_sha256_hex(b"x");
+        let document = |size: usize, chunks: usize| {
+            meta_document(json!({
+                "size": { "integerValue": size.to_string() },
+                "chunk_count": { "integerValue": chunks.to_string() },
+                "sha256": { "stringValue": hash },
+            }))
+        };
+        assert!(parse_stored_object(document(CHUNK_BYTES + 1, 2), "p").is_ok());
+        assert!(parse_stored_object(document(0, 0), "p").is_ok());
+        assert!(parse_stored_object(document(CHUNK_BYTES + 1, 1), "p").is_err());
+        assert!(parse_stored_object(document(10, 3), "p").is_err());
+        assert!(parse_stored_object(meta_document(json!({})), "p").is_err());
+    }
+
+    #[test]
+    fn chunks_decode_from_base64() {
+        let document = meta_document(json!({ "data": { "bytesValue": BASE64.encode(b"hi") } }));
+        assert_eq!(decode_chunk(&document).unwrap(), b"hi");
+        let broken = meta_document(json!({ "data": { "bytesValue": "!!" } }));
+        assert!(decode_chunk(&broken).is_err());
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_and_the_pinned_snapshots() {
+        let snapshots = vec![
+            ("snap_a".to_string(), "2026-01-01T00:00:01Z".to_string()),
+            ("snap_b".to_string(), "2026-01-01T00:00:05Z".to_string()),
+            ("snap_c".to_string(), "2026-01-01T00:00:03Z".to_string()),
+            ("snap_d".to_string(), "2026-01-01T00:00:04Z".to_string()),
+            ("snap_e".to_string(), "2026-01-01T00:00:02Z".to_string()),
+        ];
+        // Newest three are b, d, c; a is pinned (the manifest still points at it).
+        assert_eq!(
+            snapshots_to_prune(snapshots.clone(), &["snap_a"], 3),
+            vec!["snap_e".to_string()]
+        );
+        assert!(snapshots_to_prune(snapshots[..2].to_vec(), &[], 3).is_empty());
     }
 }
 
@@ -1007,10 +1284,9 @@ mod tests {
 /// `FIREBASE_EMULATOR=1`; start the emulators first:
 ///
 /// ```text
-/// firebase emulators:start --project demo-kechimochi --only auth,firestore,storage
+/// firebase emulators:start --project demo-kechimochi --only auth,firestore
 /// FIREBASE_EMULATOR=1 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
-///   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 \
-///   cargo test firebase_emulator -- --nocapture
+///   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 cargo test firebase_emulator -- --nocapture
 /// ```
 #[cfg(test)]
 mod firebase_emulator_tests {
@@ -1258,6 +1534,57 @@ mod firebase_emulator_tests {
             .unwrap();
         assert_eq!(downloaded, bytes);
 
+        // A cover bigger than one chunk is split and reassembled.
+        let large: Vec<u8> = (0..(2 * CHUNK_BYTES + 12_345))
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        let large_hash = compute_sha256_hex(&large);
+        let uploaded = client
+            .upload_blob_known_missing(&session, &large_hash, &large)
+            .await
+            .unwrap();
+        assert_eq!(
+            uploaded.size.as_deref(),
+            Some(large.len().to_string().as_str())
+        );
+        let large_back = client
+            .download_blob_by_id(&session, &uploaded.id, MAX_SYNC_COVER_BLOB_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(large_back, large);
+        assert_eq!(client.list_blob_files(&session).await.unwrap().len(), 2);
+
+        // An upload interrupted after its first chunk stays invisible to sync...
+        let (id_token, uid) = client.credentials(&session).await.unwrap();
+        let leftover_hash = compute_sha256_hex(b"interrupted");
+        let leftover = format!("{}/{leftover_hash}", blobs_collection(&uid));
+        client
+            .commit(
+                &id_token,
+                vec![
+                    json!({ "update": {
+                        "name": client.document_name(&leftover),
+                        "fields": {
+                            "size": { "integerValue": "11" },
+                            "sha256": { "stringValue": leftover_hash },
+                            "chunk_count": { "integerValue": "1" },
+                            "complete": { "booleanValue": false },
+                        }
+                    }}),
+                    json!({ "update": {
+                        "name": client.document_name(&chunk_path(&leftover, 0)),
+                        "fields": { "data": { "bytesValue": BASE64.encode(b"interrupted") } }
+                    }}),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(client.list_blob_files(&session).await.unwrap().len(), 2);
+        assert!(client
+            .download_blob_by_id(&session, &leftover, MAX_SYNC_COVER_BLOB_BYTES)
+            .await
+            .is_err());
+
         let wrong = compute_sha256_hex(b"other");
         assert!(client.upload_blob(&session, &wrong, &bytes).await.is_err());
 
@@ -1284,6 +1611,12 @@ mod firebase_emulator_tests {
             .await
             .unwrap();
         client.delete_all_account_data(&session).await.unwrap();
+        // ...and account deletion still removes its chunks.
+        assert!(client
+            .get_document(&id_token, &chunk_path(&leftover, 0))
+            .await
+            .unwrap()
+            .is_none());
         assert!(client.list_blob_files(&session).await.unwrap().is_empty());
         assert!(client
             .list_remote_sync_profiles(&session)

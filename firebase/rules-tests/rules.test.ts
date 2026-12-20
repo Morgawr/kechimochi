@@ -7,8 +7,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, setLogLevel } from 'firebase/firestore';
-import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
+import { Bytes, deleteDoc, doc, getDoc, setDoc, setLogLevel } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -19,24 +18,11 @@ const USER_A = 'user-a';
 const USER_B = 'user-b';
 const PROFILE_DOC_PATH = `users/${USER_A}/profiles/p1`;
 const BLOB_PATH = `users/${USER_A}/blobs/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`;
-const OVERSIZE_BLOB_PATH = `users/${USER_A}/blobs/oversize-64mib`;
-const MAX_ALLOWED_EXCLUSIVE_BYTES = 64 * 1024 * 1024;
+// Covers and snapshots are chunked objects: a metadata doc plus chunk docs.
+const BLOB_CHUNK_PATH = `${BLOB_PATH}/chunks/00000`;
+const SNAPSHOT_CHUNK_PATH = `users/${USER_A}/snapshots/p1.s1/chunks/00000`;
 
 let testEnv: RulesTestEnvironment;
-
-async function deleteStoragePathIfExists(path: string): Promise<void> {
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    const storage = context.storage();
-    try {
-      await deleteObject(ref(storage, path));
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code !== 'storage/object-not-found') {
-        throw err;
-      }
-    }
-  });
-}
 
 beforeAll(async () => {
   setLogLevel('error');
@@ -46,16 +32,11 @@ beforeAll(async () => {
     firestore: {
       rules: readFileSync(resolve(repoRoot, 'firestore.rules'), 'utf8'),
     },
-    storage: {
-      rules: readFileSync(resolve(repoRoot, 'storage.rules'), 'utf8'),
-    },
   });
 });
 
 beforeEach(async () => {
   await testEnv.clearFirestore();
-  await deleteStoragePathIfExists(BLOB_PATH);
-  await deleteStoragePathIfExists(OVERSIZE_BLOB_PATH);
 });
 
 afterAll(async () => {
@@ -110,49 +91,37 @@ describe('firestore.rules', () => {
   });
 });
 
-describe('storage.rules', () => {
-  it('allows owner to upload, read, and delete users/{uid}/blobs/<hash>', async () => {
-    const storageA = testEnv.authenticatedContext(USER_A).storage();
-    const blobRef = ref(storageA, BLOB_PATH);
-    const payload = new Uint8Array([1, 2, 3, 4, 5]);
+describe('firestore.rules for chunked objects', () => {
+  it('allows the owner to write, read and delete blob and snapshot chunks', async () => {
+    const dbA = testEnv.authenticatedContext(USER_A).firestore();
+    const payload = Bytes.fromUint8Array(new Uint8Array([1, 2, 3, 4, 5]));
 
-    await assertSucceeds(uploadBytes(blobRef, payload));
-
-    const downloaded = await assertSucceeds(getBytes(blobRef));
-    expect(new Uint8Array(downloaded)).toEqual(payload);
-
-    await assertSucceeds(deleteObject(blobRef));
+    await assertSucceeds(setDoc(doc(dbA, BLOB_PATH), { size: 5, complete: false }));
+    for (const path of [BLOB_CHUNK_PATH, SNAPSHOT_CHUNK_PATH]) {
+      const chunkRef = doc(dbA, path);
+      await assertSucceeds(setDoc(chunkRef, { data: payload }));
+      const snapshot = await assertSucceeds(getDoc(chunkRef));
+      expect(snapshot.data()?.data.toUint8Array()).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
+      await assertSucceeds(deleteDoc(chunkRef));
+    }
   });
 
-  it('denies another signed-in user from reading or writing owner storage blob', async () => {
+  it('denies another signed-in user or a signed-out client access to chunks', async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
-      await uploadBytes(ref(context.storage(), BLOB_PATH), new Uint8Array([9, 8, 7]));
+      const payload = Bytes.fromUint8Array(new Uint8Array([9, 8, 7]));
+      await setDoc(doc(context.firestore(), BLOB_CHUNK_PATH), { data: payload });
+      await setDoc(doc(context.firestore(), SNAPSHOT_CHUNK_PATH), { data: payload });
     });
 
-    const storageB = testEnv.authenticatedContext(USER_B).storage();
-    const blobRefB = ref(storageB, BLOB_PATH);
-
-    await assertFails(getBytes(blobRefB));
-    await assertFails(uploadBytes(blobRefB, new Uint8Array([1, 1, 1])));
-  });
-
-  it('denies unauthenticated user from reading or writing storage blob', async () => {
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      await uploadBytes(ref(context.storage(), BLOB_PATH), new Uint8Array([9, 8, 7]));
-    });
-
-    const unauthStorage = testEnv.unauthenticatedContext().storage();
-    const blobRefUnauth = ref(unauthStorage, BLOB_PATH);
-
-    await assertFails(getBytes(blobRefUnauth));
-    await assertFails(uploadBytes(blobRefUnauth, new Uint8Array([1, 1, 1])));
-  });
-
-  it('denies an upload of 64 MiB or more even by the owner', async () => {
-    const storageA = testEnv.authenticatedContext(USER_A).storage();
-    const oversizeRef = ref(storageA, OVERSIZE_BLOB_PATH);
-    const oversizePayload = new Uint8Array(MAX_ALLOWED_EXCLUSIVE_BYTES);
-
-    await assertFails(uploadBytes(oversizeRef, oversizePayload));
+    for (const db of [
+      testEnv.authenticatedContext(USER_B).firestore(),
+      testEnv.unauthenticatedContext().firestore(),
+    ]) {
+      for (const path of [BLOB_CHUNK_PATH, SNAPSHOT_CHUNK_PATH]) {
+        await assertFails(getDoc(doc(db, path)));
+        await assertFails(setDoc(doc(db, path), { data: Bytes.fromUint8Array(new Uint8Array([1])) }));
+        await assertFails(deleteDoc(doc(db, path)));
+      }
+    }
   });
 });
