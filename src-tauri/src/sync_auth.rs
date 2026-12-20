@@ -658,7 +658,7 @@ fn map_auth_error_code(code: &str) -> AuthApiError {
         "TOO_MANY_ATTEMPTS_TRY_LATER" => {
             api("Too many attempts. Wait a few minutes and try again.")
         }
-        "OPERATION_NOT_ALLOWED" | "PASSWORD_LOGIN_DISABLED" => {
+        "OPERATION_NOT_ALLOWED" | "PASSWORD_LOGIN_DISABLED" | "CONFIGURATION_NOT_FOUND" => {
             api("Email sign-in is not enabled for this Firebase project.")
         }
         "CREDENTIAL_TOO_OLD_LOGIN_AGAIN" => api("Please sign in again and retry."),
@@ -825,6 +825,12 @@ pub(crate) mod tests {
             map_auth_error_code("USER_DISABLED"),
             AuthApiError::SessionRevoked(_)
         ));
+        assert_eq!(
+            map_auth_error_code("CONFIGURATION_NOT_FOUND"),
+            AuthApiError::Api(
+                "Email sign-in is not enabled for this Firebase project.".to_string()
+            )
+        );
         assert!(matches!(
             map_auth_error_code("SOMETHING_NEW"),
             AuthApiError::Api(message) if message.contains("SOMETHING_NEW")
