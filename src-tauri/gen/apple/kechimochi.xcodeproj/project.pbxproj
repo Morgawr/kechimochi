@@ -12,8 +12,10 @@
 		0EE1D689B8B73642AEE7B859 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ED4A84A8B40DA6640DB8A56F /* WebKit.framework */; };
 		1A0DD44CBA3FB4F724E6D0E8 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5D58F0599919384532D470A0 /* QuartzCore.framework */; };
 		1FFF03336DB794AD5149D2C9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C14AB7ED54F13F18A115FDC8 /* Assets.xcassets */; };
+		24246A9752C66F6ECCB948E8 /* libapp.a in Resources */ = {isa = PBXBuildFile; fileRef = FBB28AF6D3AC4AD6EF47D6AE /* libapp.a */; };
 		313483739D30EF88376599E1 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = F2BD29F82D5D7E965FDC0185 /* main.mm */; };
 		505EFB87388EAE1AA48F3890 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6A65EA47CFF56417CF5FAAF1 /* UIKit.framework */; };
+		57BB0C38DC39B9AF4E2E8139 /* KMSceneBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = E293BF648BB772427838F432 /* KMSceneBridge.m */; };
 		676157714C2C61166C5E3D20 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 38B40C35B48CE10EE5E0CDD1 /* MetalKit.framework */; };
 		6C9B9A92CC587CA879110CA0 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = D105A43110478F887C9C3C08 /* libapp.a */; };
 		8253AC8B02584391F928514C /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1CC479E99AA4F5C301CBFA4 /* Security.framework */; };
@@ -58,11 +60,13 @@
 		D105A43110478F887C9C3C08 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		DB3DE1677CDDB6C975DDE869 /* web_server.rs */ = {isa = PBXFileReference; path = web_server.rs; sourceTree = "<group>"; };
 		E0228573110A709DBF1BA9BC /* app_file_io.rs */ = {isa = PBXFileReference; path = app_file_io.rs; sourceTree = "<group>"; };
+		E293BF648BB772427838F432 /* KMSceneBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KMSceneBridge.m; sourceTree = "<group>"; };
 		E8BDF59D73B1142AD1FF721A /* db.rs */ = {isa = PBXFileReference; path = db.rs; sourceTree = "<group>"; };
 		E91FCFC2244607C939ED5C65 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EAEFAE338CBA66647DC57072 /* read_performance.rs */ = {isa = PBXFileReference; path = read_performance.rs; sourceTree = "<group>"; };
 		ED4A84A8B40DA6640DB8A56F /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		F2BD29F82D5D7E965FDC0185 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		FBB28AF6D3AC4AD6EF47D6AE /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -95,6 +99,7 @@
 		13A7F82A62FA6A23EFC985E7 /* kechimochi */ = {
 			isa = PBXGroup;
 			children = (
+				E293BF648BB772427838F432 /* KMSceneBridge.m */,
 				F2BD29F82D5D7E965FDC0185 /* main.mm */,
 				52DC9B5DD0D77CD3F27EE658 /* bindings */,
 			);
@@ -116,6 +121,14 @@
 			);
 			sourceTree = "<group>";
 		};
+		1F253F18DBC0DD727969ADCA /* arm64 */ = {
+			isa = PBXGroup;
+			children = (
+				C2E3D90B34C11AE863623C33 /* debug */,
+			);
+			path = arm64;
+			sourceTree = "<group>";
+		};
 		52DC9B5DD0D77CD3F27EE658 /* bindings */ = {
 			isa = PBXGroup;
 			children = (
@@ -135,6 +148,7 @@
 		6DB84E1AD627A576E9ACBBB6 /* Externals */ = {
 			isa = PBXGroup;
 			children = (
+				1F253F18DBC0DD727969ADCA /* arm64 */,
 			);
 			path = Externals;
 			sourceTree = "<group>";
@@ -160,6 +174,14 @@
 				ED4A84A8B40DA6640DB8A56F /* WebKit.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		C2E3D90B34C11AE863623C33 /* debug */ = {
+			isa = PBXGroup;
+			children = (
+				FBB28AF6D3AC4AD6EF47D6AE /* libapp.a */,
+			);
+			path = debug;
 			sourceTree = "<group>";
 		};
 		C8D0E311193370866B4676C1 /* src */ = {
@@ -202,6 +224,13 @@
 				B5C276AB53E3B27AD7340EFE /* kechimochi_iOS.entitlements */,
 			);
 			path = kechimochi_iOS;
+			sourceTree = "<group>";
+		};
+		"TEMP_DE4C5AF1-A171-4F05-B03E-4FAFA7884887" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -265,6 +294,7 @@
 				1FFF03336DB794AD5149D2C9 /* Assets.xcassets in Resources */,
 				DFFA9E6E3CDE456A1CBFF1A5 /* LaunchScreen.storyboard in Resources */,
 				E355B4503A2E4239FC12DC77 /* assets in Resources */,
+				24246A9752C66F6ECCB948E8 /* libapp.a in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -299,6 +329,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				57BB0C38DC39B9AF4E2E8139 /* KMSceneBridge.m in Sources */,
 				313483739D30EF88376599E1 /* main.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -330,7 +361,7 @@
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.jakob.kechimochi;
-				PRODUCT_NAME = kechimochi;
+				PRODUCT_NAME = "kechimochi";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
@@ -382,7 +413,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -417,7 +448,7 @@
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.jakob.kechimochi;
-				PRODUCT_NAME = kechimochi;
+				PRODUCT_NAME = "kechimochi";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
@@ -475,7 +506,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

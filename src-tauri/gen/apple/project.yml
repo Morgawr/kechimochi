@@ -2,7 +2,7 @@ name: kechimochi
 options:
   bundleIdPrefix: dev.jakob.kechimochi
   deploymentTarget:
-    iOS: 14.0
+    iOS: 16.0
 fileGroups: [../../src]
 configs:
   debug: debug
@@ -51,6 +51,12 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: KMSceneDelegate
         CFBundleShortVersionString: 0.3.4
         CFBundleVersion: "0.3.4"
     entitlements:

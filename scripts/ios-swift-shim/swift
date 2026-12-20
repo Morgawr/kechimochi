@@ -1,0 +1,11 @@
+#!/bin/sh
+# Swift 6.4's default "swiftbuild" build system appends a macOS -sdk/-target
+# pair to every compile, which breaks swift-rs (used by Tauri) when it builds
+# the iOS Swift packages. Route `swift build` through the native build system
+# until swift-rs/Tauri handle this. Every other swift invocation is untouched.
+REAL_SWIFT="$(xcrun --find swift)"
+if [ "$1" = "build" ]; then
+  shift
+  exec "$REAL_SWIFT" build --build-system native "$@"
+fi
+exec "$REAL_SWIFT" "$@"
