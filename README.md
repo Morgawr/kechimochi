@@ -1,16 +1,6 @@
 # Kechimochi
 
-[![Test status](https://github.com/Morgawr/kechimochi/actions/workflows/test.yml/badge.svg)](https://github.com/Morgawr/kechimochi/actions/workflows/test.yml)
-![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/morgawr/ec5ee3f88d6da60d5de0504267e07de7/raw/kechimochi-coverage.json)
-[![Quality Gate
-Status](https://sonarcloud.io/api/project_badges/measure?project=Morgawr_kechimochi&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=Morgawr_kechimochi)
-
-[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=Morgawr_kechimochi&metric=reliability_rating)](https://sonarcloud.io/summary/new_code?id=Morgawr_kechimochi)
-[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=Morgawr_kechimochi&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=Morgawr_kechimochi)
-[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=Morgawr_kechimochi&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=Morgawr_kechimochi)
-[![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=Morgawr_kechimochi&metric=vulnerabilities)](https://sonarcloud.io/summary/new_code?id=Morgawr_kechimochi)
-
-[![SonarQube Cloud](https://sonarcloud.io/images/project_badges/sonarcloud-highlight.svg)](https://sonarcloud.io/summary/new_code?id=Morgawr_kechimochi)
+[![Test status](https://github.com/ZanjiOfficial/kechimochiIOS/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/ZanjiOfficial/kechimochiIOS/actions/workflows/test.yml)
 
 ---
 
