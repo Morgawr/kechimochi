@@ -1,7 +1,7 @@
 import { waitForAppReady } from '../../helpers/setup.js';
 import { navigateTo, verifyActiveView } from '../../helpers/navigation.js';
 import { addMedia, clickMediaItem } from '../../helpers/library.js';
-import { setDialogMockPath, dismissAlert, closeModal } from '../../helpers/common.js';
+import { setDialogMockPath, dismissAlert, closeModal, getTopmostVisibleOverlay } from '../../helpers/common.js';
 import { addMilestone, submitInvalidMilestone, editMilestoneByName, deleteMilestoneByName, clearAllMilestones, getMilestoneListText, logActivityFromDetail, getMilestonePrefillValues } from '../../helpers/media-detail.js';
 import { exportMilestones, importMilestones } from '../../helpers/profile.js';
 import fs from 'node:fs';
@@ -110,7 +110,9 @@ describe('Milestone CUJ Test', () => {
         await submitInvalidMilestone('Invalid Milestone', '0', '0', '0');
 
         await dismissAlert('Please enter a duration, a character count, or both.');
-        expect(await $('#milestone-confirm').isEnabled()).toBe(false);
+        // Read the button in the form that is open now: the previous form may still be closing.
+        const openForm = await getTopmostVisibleOverlay('#milestone-confirm');
+        expect(await openForm.$('#milestone-confirm').isEnabled()).toBe(false);
         await closeModal('#milestone-cancel');
     });
 

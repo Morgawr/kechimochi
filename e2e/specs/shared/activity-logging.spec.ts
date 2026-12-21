@@ -10,7 +10,7 @@ import {
   waitForHeatmapCellMinutes,
   waitForActivityFormToDisappear,
 } from '../../helpers/dashboard.js';
-import { submitPrompt, dismissAlert, closeModal } from '../../helpers/common.js';
+import { submitPrompt, dismissAlert, closeModal, getTopmostVisibleOverlay } from '../../helpers/common.js';
 import { clickMediaItem, isMediaVisible, isMediaNotVisible } from '../../helpers/library.js';
 import { backToGrid, getDetailTrackingStatus } from '../../helpers/media-detail.js';
 import { MOCK_DATE } from '../../config/test-constants.js';
@@ -41,7 +41,9 @@ describe('CUJ: Log Daily Activity', () => {
     await submitIncompleteActivity('Final Fantasy 7', '0', '0');
 
     await dismissAlert('Please enter a duration, a character count, or both.');
-    expect(await $('#activity-submit').isEnabled()).toBe(false);
+    // Read the button in the form that is open now: the previous form may still be closing.
+    const openForm = await getTopmostVisibleOverlay('#activity-submit');
+    expect(await openForm.$('#activity-submit').isEnabled()).toBe(false);
     await closeModal('#activity-cancel');
   });
 
