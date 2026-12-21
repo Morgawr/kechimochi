@@ -26,7 +26,7 @@ env:
 
 jobs:
   android-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Cap the job so a hung emulator/Appium session can't burn the 6h default.
     timeout-minutes: 35
     env:

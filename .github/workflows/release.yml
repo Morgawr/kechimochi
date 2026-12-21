@@ -11,7 +11,7 @@ env:
 
 jobs:
   validate-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -59,7 +59,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
   build-release-web-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: validate-release
     permissions:
       contents: read
@@ -226,7 +226,7 @@ jobs:
           path: release-web/kechimochi-web-macos-${{ needs.validate-release.outputs.version }}.zip
 
   build-release-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: validate-release
     permissions:
@@ -406,7 +406,7 @@ jobs:
           path: release-desktop/kechimochi-macos-${{ needs.validate-release.outputs.version }}.dmg
 
   build-release-android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: validate-release
     permissions:
       contents: read
@@ -522,7 +522,7 @@ jobs:
           retention-days: 14
 
   publish-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - validate-release
       - build-release-web-linux

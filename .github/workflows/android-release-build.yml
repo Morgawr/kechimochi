@@ -11,7 +11,7 @@ env:
 jobs:
   android-release-build:
     if: startsWith(github.head_ref, 'release/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:

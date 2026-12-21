@@ -10,7 +10,7 @@ on:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -33,7 +33,7 @@ jobs:
           echo "display_version=${DISPLAY_VERSION}" >> "$GITHUB_OUTPUT"
 
   publish-web-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare
     permissions:
       contents: read
@@ -201,7 +201,7 @@ jobs:
           path: release-web/kechimochi-web-macos-${{ needs.prepare.outputs.display_version }}/
 
   publish-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: prepare
     permissions:
@@ -372,7 +372,7 @@ jobs:
           path: release-desktop/kechimochi-macos-${{ needs.prepare.outputs.display_version }}.dmg
 
   publish-android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare
     permissions:
       contents: read
