@@ -89,11 +89,32 @@ impl FirebaseConfig {
             option_env!("KECHIMOCHI_BUNDLED_FIREBASE_PROJECT_ID"),
         );
 
-        let auth_emulator = non_empty_env(ENV_AUTH_EMULATOR_HOST);
-        let firestore_emulator = non_empty_env(ENV_FIRESTORE_EMULATOR_HOST);
-        if let (Some(auth), Some(firestore)) = (&auth_emulator, &firestore_emulator) {
-            let project_id = project_id.unwrap_or_else(|| "demo-kechimochi".to_string());
-            return Ok(Self::for_emulators(&project_id, auth, firestore));
+        Self::resolve(
+            api_key,
+            project_id,
+            non_empty_env(ENV_AUTH_EMULATOR_HOST),
+            non_empty_env(ENV_FIRESTORE_EMULATOR_HOST),
+        )
+    }
+
+    fn resolve(
+        api_key: Option<String>,
+        project_id: Option<String>,
+        auth_emulator: Option<String>,
+        firestore_emulator: Option<String>,
+    ) -> Result<Self, String> {
+        match (&auth_emulator, &firestore_emulator) {
+            (Some(auth), Some(firestore)) => {
+                let project_id = project_id.unwrap_or_else(|| "demo-kechimochi".to_string());
+                return Ok(Self::for_emulators(&project_id, auth, firestore));
+            }
+            // Half an emulator setup must not quietly talk to the real project.
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(format!(
+                    "Only one Firebase emulator host is set. Set both {ENV_AUTH_EMULATOR_HOST} and {ENV_FIRESTORE_EMULATOR_HOST}, or neither."
+                ));
+            }
+            (None, None) => {}
         }
 
         let (Some(api_key), Some(project_id)) = (api_key, project_id) else {
@@ -839,6 +860,35 @@ fn keyring_error_message(error: KeyringError) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn half_an_emulator_setup_is_refused_instead_of_using_production() {
+        let some = |value: &str| Some(value.to_string());
+        for (auth, firestore) in [
+            (some("127.0.0.1:9099"), None),
+            (None, some("127.0.0.1:8080")),
+        ] {
+            let error =
+                FirebaseConfig::resolve(some("prod-key"), some("prod-project"), auth, firestore)
+                    .expect_err("one emulator host alone must not fall through to production");
+            assert!(
+                error.contains("Only one Firebase emulator host is set"),
+                "{error}"
+            );
+        }
+        let emulators = FirebaseConfig::resolve(
+            some("prod-key"),
+            None,
+            some("127.0.0.1:9099"),
+            some("127.0.0.1:8080"),
+        )
+        .unwrap();
+        assert_eq!(emulators.project_id, "demo-kechimochi");
+        assert!(emulators.firestore_base_url.contains("127.0.0.1:8080"));
+        let production =
+            FirebaseConfig::resolve(some("prod-key"), some("prod-project"), None, None).unwrap();
+        assert!(!production.firestore_base_url.contains("127.0.0.1"));
+    }
 
     /// In-memory session store for tests across the crate.
     #[derive(Debug, Default, Clone)]
