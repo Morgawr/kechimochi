@@ -16,10 +16,10 @@ export async function showInitialSetupPrompt(
 
         overlay.innerHTML = `
             <div class="modal-content" style="text-align: center; max-width: 560px; width: min(92vw, 560px);">
-                <h3 style="margin-bottom: 0.5rem;">Welcome to Kechimochi!</h3>
+                <h3 style="margin-bottom: 0.5rem;">Welcome to AichiMochi!</h3>
                 <p style="color: var(--text-secondary); font-size: 0.92rem; margin-bottom: 0;">
                     ${allowCloudSync
-                        ? 'Create a new local profile, or sign in to Google Drive and import an existing synced library.'
+                        ? 'Create a new local profile, or sign in to your AichiMochi account and import an existing synced library.'
                         : 'Enter your name to create a new local profile and get started.'}
                 </p>
                 <div style="margin-top: 1.25rem; text-align: left;">
@@ -31,7 +31,7 @@ export async function showInitialSetupPrompt(
                 </div>
                 <div style="display: flex; justify-content: center; gap: 0.75rem; margin-top: 1.5rem; flex-wrap: wrap;">
                     ${allowCloudSync
-                        ? '<button class="btn btn-secondary" id="initial-prompt-sync">Sync From Google Drive</button>'
+                        ? '<button class="btn btn-secondary" id="initial-prompt-sync">Sync From Cloud</button>'
                         : ''}
                     <button class="btn btn-primary" id="initial-prompt-confirm" disabled>Create Local Profile</button>
                 </div>

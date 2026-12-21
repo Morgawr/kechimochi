@@ -44,14 +44,24 @@ npm run tauri dev
 
 This will start the Vite development server for the frontend and compile the Rust backend in debug mode.
 
-If you need Google Drive cloud sync for a local desktop build, place the desktop OAuth client ID and secret in a gitignored `.env.local` at the repository root or in `src-tauri/.env.local`:
+Cloud sync uses Firebase (email + password sign-in and Firestore; the free Spark plan is enough). To use it in a local build, put the Firebase web app's values in a gitignored `.env.local` at the repository root or in `src-tauri/.env.local`:
 
 ```bash
-KECHIMOCHI_GOOGLE_CLIENT_ID=your-desktop-client-id.apps.googleusercontent.com
-KECHIMOCHI_GOOGLE_CLIENT_SECRET=your-desktop-client-secret
+KECHIMOCHI_FIREBASE_API_KEY=your-firebase-web-api-key
+KECHIMOCHI_FIREBASE_PROJECT_ID=your-firebase-project-id
 ```
 
-The desktop build injects both values at build time, so they do not need to live in `src-tauri/tauri.conf.json`.
+The build injects both values, so they do not need to live in `src-tauri/tauri.conf.json`. The API key is public by design; `firestore.rules` is what keeps each account's data private.
+
+To work against the local Firebase Emulator Suite instead (needs Java 21 and `firebase-tools@^15`), start it and point the app at it at runtime:
+
+```bash
+firebase emulators:start --project demo-kechimochi --only auth,firestore
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+  KECHIMOCHI_FIREBASE_PROJECT_ID=demo-kechimochi npm run tauri dev
+```
+
+Both host variables must be set; the Rust emulator tests run with the same variables plus `FIREBASE_EMULATOR=1 cargo test firebase_emulator`, and the security-rule tests live in `firebase/rules-tests`.
 
 ### Android (Tauri Mobile)
 The Android project is generated under `src-tauri/gen/android` and is intended to be checked into the repository.
@@ -161,6 +171,14 @@ On Linux, use a separate virtual display for each worker when running parallel
 native tests (as CI does). This requires `xvfb`, `openbox`, and `wmctrl`:
 ```bash
 E2E_ISOLATE_DISPLAY=1 npm run e2e:desktop
+```
+
+The cloud-sync specs (`e2e/specs/desktop/cloud-sync.spec.ts`, `startup-cloud-sync.spec.ts`) need the Firebase Auth + Firestore emulators. `npm run e2e:test:desktop:emulators` wraps the desktop run in `firebase emulators:exec` (as CI does); `e2e/helpers/firebase-sync.ts` creates a throwaway account per spec and plays "another device" by editing the account's cloud data directly.
+
+`tauri-driver` has no macOS support, so on a Mac run the desktop suite in a Linux container (Docker Desktop required; the first run builds the image and the app, later runs are cached in named volumes):
+```bash
+npm run e2e:desktop:docker -- --spec e2e/specs/desktop/cloud-sync.spec.ts
+E2E_SKIP_BUILD=1 ./scripts/e2e-desktop-docker.sh   # reuse the last built binary
 ```
 
 Run a single spec:

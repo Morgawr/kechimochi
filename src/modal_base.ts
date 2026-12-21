@@ -188,12 +188,17 @@ export function focusInput(input: HTMLInputElement, options: { deferDatalistUnti
     return finish;
 }
 
-export function makeOverlayCancelable(overlay: HTMLDivElement, onDismiss: () => void): () => void {
+export function makeOverlayCancelable(
+    overlay: HTMLDivElement,
+    onDismiss: () => void,
+    canDismiss?: () => boolean,
+): () => void {
     let isDismissed = false;
     let pointerStartedOnBackdrop = false;
 
     const dismiss = () => {
-        if (isDismissed) return;
+        // Check before latching, so a refused dismissal can be retried later.
+        if (isDismissed || (canDismiss && !canDismiss())) return;
         isDismissed = true;
         onDismiss();
     };
@@ -226,12 +231,15 @@ export interface CancelableOverlayHandle {
     dismiss: () => void;
 }
 
-export function createCancelableOverlay(onDismiss: () => void, options: { closeOnEscape?: boolean } = {}): CancelableOverlayHandle {
+export function createCancelableOverlay(
+    onDismiss: () => void,
+    options: { closeOnEscape?: boolean; canDismiss?: () => boolean } = {},
+): CancelableOverlayHandle {
     const { overlay, cleanup: cleanupOverlay } = createOverlay();
     let isClosed = false;
 
     const cleanupFns: Array<() => void> = [];
-    const teardownCancelable = makeOverlayCancelable(overlay, () => dismiss());
+    const teardownCancelable = makeOverlayCancelable(overlay, () => dismiss(), options.canDismiss);
     cleanupFns.push(teardownCancelable, pushBackHandler(() => {
         dismiss();
         return true;
@@ -258,8 +266,10 @@ export function createCancelableOverlay(onDismiss: () => void, options: { closeO
         cleanupOverlay();
     };
 
+    // Backdrop, Escape, system back and the modal's own buttons all go through here.
     const dismiss = () => {
         if (isClosed) return;
+        if (options.canDismiss && !options.canDismiss()) return;
         cleanup();
         onDismiss();
     };
@@ -326,23 +336,38 @@ export function showBlockingStatus(title: string, text: string): BlockingStatusH
     };
 }
 
-export async function customPrompt(title: string, defaultValue = "", text = ""): Promise<string | null> {
+export interface CustomPromptOptions {
+    inputType?: 'text' | 'password';
+    confirmButtonClass?: string;
+    confirmButtonText?: string;
+}
+
+export async function customPrompt(
+    title: string,
+    defaultValue = "",
+    text = "",
+    options: CustomPromptOptions = {},
+): Promise<string | null> {
     return new Promise((resolve) => {
         const { overlay, cleanup, dismiss } = createCancelableOverlay(() => resolve(null));
         const escapedTitle = escapeHTML(title);
         const escapedDefaultValue = escapeHTML(defaultValue);
         const escapedText = text ? escapeHTML(text) : '';
+        const inputType = options.inputType === 'password' ? 'password' : 'text';
+        const confirmButtonClass = sanitizeButtonClass(options.confirmButtonClass || 'btn-primary');
+        const escapedConfirmButtonText = escapeHTML(options.confirmButtonText || 'OK');
+        const autocomplete = inputType === 'password' ? 'current-password' : 'off';
         
         overlay.innerHTML = `
             <form id="prompt-form" class="modal-content">
                 <h3>${escapedTitle}</h3>
                 <div style="margin-top: 1rem;">
-                    <input type="text" id="prompt-input" style="width: 100%; border: 1px solid var(--border-color); background: var(--bg-dark); color: var(--text-primary); padding: 0.5rem; border-radius: var(--radius-sm);" value="${escapedDefaultValue}" autocomplete="off" />
+                    <input type="${inputType}" id="prompt-input" style="width: 100%; border: 1px solid var(--border-color); background: var(--bg-dark); color: var(--text-primary); padding: 0.5rem; border-radius: var(--radius-sm);" value="${escapedDefaultValue}" autocomplete="${autocomplete}" />
                 </div>
                 ${escapedText ? `<p style="margin-top: 0.5rem; font-size: 0.85rem; color: var(--text-secondary);">${escapedText}</p>` : ''}
                 <div style="display: flex; justify-content: flex-end; gap: 1rem; margin-top: 1.5rem;">
                     <button type="button" class="btn btn-ghost" id="prompt-cancel">Cancel</button>
-                    <button type="submit" class="btn btn-primary" id="prompt-confirm">OK</button>
+                    <button type="submit" class="btn ${confirmButtonClass}" id="prompt-confirm">${escapedConfirmButtonText}</button>
                 </div>
             </form>
         `;

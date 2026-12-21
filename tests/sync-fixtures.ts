@@ -1,5 +1,5 @@
 import type {
-    GoogleDriveAuthSession,
+    AuthSession,
     RemoteSyncProfileSummary,
     SyncActionResult,
     SyncAttachPreview,
@@ -8,10 +8,10 @@ import type {
 
 const DEFAULT_SYNC_STATUS: SyncStatus = {
     state: 'disconnected',
-    google_authenticated: false,
+    authenticated: false,
     sync_profile_id: null,
     profile_name: null,
-    google_account_email: null,
+    account_email: null,
     last_sync_at: null,
     device_name: null,
     conflict_count: 0,
@@ -21,10 +21,10 @@ const DEFAULT_SYNC_STATUS: SyncStatus = {
 const DEFAULT_CONNECTED_SYNC_STATUS: SyncStatus = {
     ...DEFAULT_SYNC_STATUS,
     state: 'connected_clean',
-    google_authenticated: true,
+    authenticated: true,
     sync_profile_id: 'prof_1',
     profile_name: 'test-user',
-    google_account_email: 'sync@example.com',
+    account_email: 'sync@example.com',
     last_sync_at: '2026-04-02T00:00:00Z',
     device_name: 'Desk',
     backup_size_bytes: 0,
@@ -48,13 +48,14 @@ export function buildConnectedSyncStatus(overrides: Partial<SyncStatus> = {}): S
     };
 }
 
-export function buildGoogleDriveAuthSession(
-    overrides: Partial<GoogleDriveAuthSession> = {},
-): GoogleDriveAuthSession {
+export function buildAuthSession(
+    overrides: Partial<AuthSession> = {},
+): AuthSession {
     return {
         device_id: 'dev_1',
-        google_account_email: 'sync@example.com',
-        access_token_expires_at: null,
+        uid: 'uid_1',
+        email: 'sync@example.com',
+        email_verified: true,
         ...overrides,
     };
 }

@@ -1,9 +1,12 @@
+// Runs against the Firebase Auth + Firestore emulators: the spec signs up
+// through the app, and e2e/helpers/firebase-sync.ts plays "another device" on
+// the same account by editing the cloud data directly.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { waitForAppReady } from '../../helpers/setup.js';
 import { navigateTo, verifyActiveView } from '../../helpers/navigation.js';
-import { safeClick, clickMenuItem, dismissAlert, confirmAction, setDialogMockPath, waitForNoActiveOverlays } from '../../helpers/common.js';
+import { safeClick, clickMenuItem, dismissAlert, confirmAction, setDialogMockPath, submitPrompt, waitForNoActiveOverlays } from '../../helpers/common.js';
 import { addMedia, clickMediaItem, isMediaVisible } from '../../helpers/library.js';
 import {
   addExtraField,
@@ -31,16 +34,18 @@ import {
 } from '../../helpers/sync.js';
 import {
   addRemoteMediaWithIndependentUid,
+  countRemoteSnapshots,
   getRemoteMedia,
   getSingleRemoteProfileId,
+  getSyncAccount,
   readRemoteProfile,
   setRemoteExtraDataEntry,
   setRemoteMediaDescription,
   waitForRemoteProfileCount,
-} from '../../helpers/sync-mock.js';
+} from '../../helpers/firebase-sync.js';
 
 const REMOTE_SYNC_TARGET = 'ペルソナ5';
-const REMOTE_DESCRIPTION = 'Remote sync update applied from the fake Google Drive service.';
+const REMOTE_DESCRIPTION = 'Remote sync update applied by another device on the same account.';
 const CONFLICT_KEY = 'sync_conflict_note';
 const FORCE_KEY = 'force_publish_note';
 const MANUAL_SYNC_TITLE = 'Cloud Sync Manual Local';
@@ -50,13 +55,15 @@ const DELETION_TITLE = 'Cloud Sync Deletion Propagation';
 const DUPLICATE_IDENTITY_TITLE = 'Cloud Sync Duplicate Identity';
 const KEEP_BOTH_IDENTITY_TITLE = 'Cloud Sync Keep Both Identity';
 const RENAMED_CLOUD_IDENTITY_TITLE = 'Cloud Sync Keep Both Cloud Copy';
+const PRUNING_TITLE = 'Cloud Sync Pruning';
+const SIGNED_BACK_IN_TITLE = 'Cloud Sync Signed Back In';
 const REMOTE_SYNC_TIMEOUT_MS = 12_000;
 const BACKUP_ALERT_TIMEOUT_MS = 12_000;
 
 async function waitForRemoteMediaTitle(title: string, timeout = REMOTE_SYNC_TIMEOUT_MS): Promise<void> {
   await browser.waitUntil(async () => {
-    const remoteProfileId = getSingleRemoteProfileId();
-    const snapshot = readRemoteProfile(remoteProfileId).snapshot;
+    const remoteProfileId = await getSingleRemoteProfileId();
+    const snapshot = (await readRemoteProfile(remoteProfileId)).snapshot;
     return Object.values(snapshot.library).some((media) => media.title === title);
   }, {
     timeout,
@@ -98,10 +105,10 @@ describe('CUJ: Cloud Sync', () => {
     }
   });
 
-  it('should complete the mocked Google login flow and create the first cloud profile', async function () {
+  it('should create an account through the app and publish the first cloud profile', async function () {
     await enableSyncByCreatingNewProfile();
     await waitForRemoteProfileCount(1, REMOTE_SYNC_TIMEOUT_MS);
-    remoteProfileId = getSingleRemoteProfileId();
+    remoteProfileId = await getSingleRemoteProfileId();
 
     await openCloudSyncCard();
     await waitForSyncCardText('Connected');
@@ -117,14 +124,14 @@ describe('CUJ: Cloud Sync', () => {
     await runSyncNow('Cloud Sync completed successfully');
 
     await waitForRemoteMediaTitle(MANUAL_SYNC_TITLE);
-    const remoteSnapshot = readRemoteProfile(remoteProfileId).snapshot;
+    const remoteSnapshot = (await readRemoteProfile(remoteProfileId)).snapshot;
     expect(Object.values(remoteSnapshot.library).some((media) => media.title === MANUAL_SYNC_TITLE)).toBe(true);
     completedStep = 2;
   });
 
   it('should pull a remote-only update down on a normal sync', async function () {
     requireStep(this, 2);
-    setRemoteMediaDescription(remoteProfileId, REMOTE_SYNC_TARGET, REMOTE_DESCRIPTION);
+    await setRemoteMediaDescription(remoteProfileId, REMOTE_SYNC_TARGET, REMOTE_DESCRIPTION);
 
     await navigateTo('profile');
     await runSyncNow('Cloud Sync completed successfully');
@@ -151,7 +158,7 @@ describe('CUJ: Cloud Sync', () => {
     await editExtraField(CONFLICT_KEY, 'local-conflict-value');
     await backToLibrary('grid');
 
-    setRemoteExtraDataEntry(remoteProfileId, REMOTE_SYNC_TARGET, CONFLICT_KEY, 'remote-conflict-value');
+    await setRemoteExtraDataEntry(remoteProfileId, REMOTE_SYNC_TARGET, CONFLICT_KEY, 'remote-conflict-value');
 
     await navigateTo('profile');
     await runSyncNow('Resolve them in the Cloud Sync card');
@@ -168,7 +175,7 @@ describe('CUJ: Cloud Sync', () => {
     });
     await backToLibrary('grid');
 
-    const remoteMedia = getRemoteMedia(remoteProfileId, REMOTE_SYNC_TARGET);
+    const remoteMedia = await getRemoteMedia(remoteProfileId, REMOTE_SYNC_TARGET);
     expect(JSON.parse(remoteMedia.extra_data)[CONFLICT_KEY]).toBe('remote-conflict-value');
     completedStep = 4;
   });
@@ -183,7 +190,7 @@ describe('CUJ: Cloud Sync', () => {
     await forcePublishLocal();
 
     await browser.waitUntil(async () => {
-      const remoteMedia = getRemoteMedia(remoteProfileId, REMOTE_SYNC_TARGET);
+      const remoteMedia = await getRemoteMedia(remoteProfileId, REMOTE_SYNC_TARGET);
       return JSON.parse(remoteMedia.extra_data)[FORCE_KEY] === 'force-local-value';
     }, {
       timeout: 10_000,
@@ -194,7 +201,7 @@ describe('CUJ: Cloud Sync', () => {
 
   it('should replace the local state from the remote profile for destructive recovery', async function () {
     requireStep(this, 5);
-    setRemoteExtraDataEntry(remoteProfileId, REMOTE_SYNC_TARGET, FORCE_KEY, 'force-remote-value');
+    await setRemoteExtraDataEntry(remoteProfileId, REMOTE_SYNC_TARGET, FORCE_KEY, 'force-remote-value');
 
     await openMediaDetail(REMOTE_SYNC_TARGET);
     await editExtraField(FORCE_KEY, 'local-stale-value');
@@ -269,11 +276,11 @@ describe('CUJ: Cloud Sync', () => {
     await runSyncNow('Cloud Sync completed successfully');
 
     await browser.waitUntil(async () => {
-      const snapshot = readRemoteProfile(remoteProfileId).snapshot;
+      const snapshot = (await readRemoteProfile(remoteProfileId)).snapshot;
       return Object.values(snapshot.library).some(media => media.title === COMPLETE_ENTITY_TITLE);
     }, { timeout: REMOTE_SYNC_TIMEOUT_MS });
 
-    const syncedSnapshot = readRemoteProfile(remoteProfileId).snapshot;
+    const syncedSnapshot = (await readRemoteProfile(remoteProfileId)).snapshot;
     const syncedMedia = Object.values(syncedSnapshot.library)
       .find(media => media.title === COMPLETE_ENTITY_TITLE) as Record<string, unknown>;
     const activities = syncedMedia.activities as Array<Record<string, unknown>>;
@@ -302,7 +309,7 @@ describe('CUJ: Cloud Sync', () => {
     await runSyncNow('Cloud Sync completed successfully');
 
     await browser.waitUntil(async () => {
-      const snapshot = readRemoteProfile(remoteProfileId).snapshot;
+      const snapshot = (await readRemoteProfile(remoteProfileId)).snapshot;
       return !Object.values(snapshot.library).some(media => media.title === DELETION_TITLE)
         && snapshot.tombstones.length > 0;
     }, {
@@ -318,7 +325,7 @@ describe('CUJ: Cloud Sync', () => {
     await addMedia(DUPLICATE_IDENTITY_TITLE, 'Reading', 'Novel', 'Shared Edition');
     await backToLibrary('grid');
 
-    const remoteDuplicateUid = addRemoteMediaWithIndependentUid(remoteProfileId, {
+    const remoteDuplicateUid = await addRemoteMediaWithIndependentUid(remoteProfileId, {
       title: DUPLICATE_IDENTITY_TITLE,
       variant: 'Shared Edition',
       mediaType: 'Reading',
@@ -343,14 +350,14 @@ describe('CUJ: Cloud Sync', () => {
 
     // Combining two independently-created entries preserves their histories,
     // but differing metadata still needs an explicit choice. The local entry
-    // starts Untracked while the mock cloud entry starts Ongoing.
+    // starts Untracked while the other device's entry starts Ongoing.
     await openSyncConflictsPanel();
     expect(await $('#profile-sync-conflicts').getText()).toContain('Tracking Status conflict');
     await safeClick('[data-sync-resolution-kind="media_field"][data-sync-resolution-side="local"]');
     await dismissAlert('Run Sync Now to publish the merged state', REMOTE_SYNC_TIMEOUT_MS);
     await runSyncNow('Cloud Sync completed successfully');
 
-    const remote = readRemoteProfile(remoteProfileId).snapshot;
+    const remote = (await readRemoteProfile(remoteProfileId)).snapshot;
     expect(Object.values(remote.library).filter(media =>
       media.title === DUPLICATE_IDENTITY_TITLE && media.variant === 'Shared Edition'
     )).toHaveLength(1);
@@ -369,7 +376,7 @@ describe('CUJ: Cloud Sync', () => {
     await addMedia(KEEP_BOTH_IDENTITY_TITLE, 'Reading', 'Novel', 'Shared Edition');
     await backToLibrary('grid');
 
-    const remoteDuplicateUid = addRemoteMediaWithIndependentUid(remoteProfileId, {
+    const remoteDuplicateUid = await addRemoteMediaWithIndependentUid(remoteProfileId, {
       title: KEEP_BOTH_IDENTITY_TITLE,
       variant: 'Shared Edition',
       mediaType: 'Watching',
@@ -391,7 +398,7 @@ describe('CUJ: Cloud Sync', () => {
     await dismissAlert('Run Sync Now to publish the merged state', REMOTE_SYNC_TIMEOUT_MS);
     await runSyncNow('Cloud Sync completed successfully');
 
-    const remote = readRemoteProfile(remoteProfileId).snapshot;
+    const remote = (await readRemoteProfile(remoteProfileId)).snapshot;
     expect(remote.library[remoteDuplicateUid]).toMatchObject({
       title: RENAMED_CLOUD_IDENTITY_TITLE,
       variant: 'Shared Edition',
@@ -406,5 +413,55 @@ describe('CUJ: Cloud Sync', () => {
     expect(await $$(`.media-grid-item[data-title="${KEEP_BOTH_IDENTITY_TITLE}"][data-variant="Shared Edition"]`).length).toBe(1);
     expect(await $$(`.media-grid-item[data-title="${RENAMED_CLOUD_IDENTITY_TITLE}"][data-variant="Shared Edition"]`).length).toBe(1);
     completedStep = 10;
+  });
+
+  it('should keep only the newest snapshots in the cloud', async function () {
+    requireStep(this, 10);
+    for (let round = 0; round < 3; round += 1) {
+      await addMedia(`${PRUNING_TITLE} ${round}`, 'Reading', 'Novel');
+      await navigateTo('profile');
+      await runSyncNow('Cloud Sync completed successfully');
+    }
+    await waitForRemoteMediaTitle(`${PRUNING_TITLE} 2`);
+    // The newest three plus, at most, the one the manifest pointed at before.
+    expect(await countRemoteSnapshots(remoteProfileId)).toBeLessThanOrEqual(4);
+    completedStep = 11;
+  });
+
+  it('should sign out, sign back in, re-attach and keep syncing', async function () {
+    requireStep(this, 11);
+    await openCloudSyncCard();
+    await safeClick('#profile-btn-sign-out');
+    await confirmAction(true);
+    await dismissAlert('You have been signed out', REMOTE_SYNC_TIMEOUT_MS);
+    await waitForSyncCardText('Enable Sync');
+    // Local data stays on the device after signing out.
+    await navigateTo('media');
+    expect(await isMediaVisible(MANUAL_SYNC_TITLE)).toBe(true);
+
+    await enableSyncByAttachingExistingProfile();
+    await addMedia(SIGNED_BACK_IN_TITLE, 'Reading', 'Novel');
+    await navigateTo('profile');
+    await runSyncNow('Cloud Sync completed successfully');
+    await waitForRemoteMediaTitle(SIGNED_BACK_IN_TITLE);
+    expect(await getSingleRemoteProfileId()).toBe(remoteProfileId);
+    completedStep = 12;
+  });
+
+  it('should delete the account and all of its cloud data from inside the app', async function () {
+    requireStep(this, 12);
+    await openCloudSyncCard();
+    await safeClick('#profile-btn-delete-account');
+    await confirmAction(true);
+    await submitPrompt(getSyncAccount().password);
+    await dismissAlert('permanently deleted', REMOTE_SYNC_TIMEOUT_MS);
+    await waitForSyncCardText('Enable Sync');
+
+    await waitForRemoteProfileCount(0, REMOTE_SYNC_TIMEOUT_MS);
+    expect(await countRemoteSnapshots(remoteProfileId)).toBe(0);
+    // Local data is kept.
+    await navigateTo('media');
+    expect(await isMediaVisible(SIGNED_BACK_IN_TITLE)).toBe(true);
+    completedStep = 13;
   });
 });

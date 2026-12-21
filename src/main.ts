@@ -12,6 +12,7 @@ import {
     getDatabaseRecoveryPlan,
     getSyncStatus,
     shouldSkipLegacyLocalProfileMigration,
+    signOut,
 } from './api';
 import { showInitialSetupPrompt } from './profile/modal';
 import { showLogActivityModal } from './activity_modal';
@@ -84,12 +85,12 @@ type AppBootState = typeof APP_BOOT_STATES[keyof typeof APP_BOOT_STATES];
 
 function startupErrorHeading(message: string): string {
     if (message.startsWith('Unable to obtain unique lock')) {
-        return 'Kechimochi is already running';
+        return 'AichiMochi is already running';
     }
     if (message.includes('newer than this app supports')) {
         return 'Unsupported database version';
     }
-    return 'Unable to start Kechimochi';
+    return 'Unable to start AichiMochi';
 }
 
 function renderStartupErrorScreen(message: string): void {
@@ -126,13 +127,13 @@ function renderBootstrapFailureScreen(error: unknown): void {
 
     if (isUnsupportedSchemaError) {
         renderStartupErrorScreen(
-            `Kechimochi could not open this database safely.\n\n${message}\n\nUse a newer version of the app that supports this database schema.`
+            `AichiMochi could not open this database safely.\n\n${message}\n\nUse a newer version of the app that supports this database schema.`
         );
         return;
     }
 
     renderStartupErrorScreen(
-        `Kechimochi failed to finish startup.\n\n${message}\n\nCheck the terminal logs for the full error details.`
+        `AichiMochi failed to finish startup.\n\n${message}\n\nCheck the terminal logs for the full error details.`
     );
 }
 
@@ -148,6 +149,13 @@ function ensureStartupLoader(appRoot: HTMLElement): void {
     loader.innerHTML = '<span class="app-startup-loader__spinner" aria-hidden="true"></span>';
 
     appRoot.appendChild(loader);
+}
+
+
+// A first-run import that ends without attaching links nothing, so don't leave
+// the user signed in behind a later "Create Local Profile" choice.
+async function signOutAfterAbandonedImport(): Promise<void> {
+    await signOut().catch(() => undefined);
 }
 
 export class App {
@@ -282,7 +290,7 @@ export class App {
         await this.loadAppearance();
 
         await this.switchView(this.currentView);
-        // Restoring Android's Google authorization can require a network call.
+        // Checking cloud sync status can require a network call.
         // Keep the local library usable while the sync status is loading.
         this.refreshSyncChrome();
         this.setBootState(APP_BOOT_STATES.READY);
@@ -445,13 +453,16 @@ export class App {
 
         try {
             const selection = await resolveSyncEnablementSelection({
-                googleAuthenticated: false,
+                authenticated: false,
                 withBlockingStatus: runBlockingStatus,
-                wizardOptions: { allowCreateNew: false, title: 'Import From Google Drive' },
+                wizardOptions: { allowCreateNew: false, title: 'Import From Cloud' },
                 onNoProfiles: showNoCloudProfilesFoundAlert,
-                connectPromptText: 'Opening the Google sign-in flow for Google Drive...',
+                authModalOptions: {
+                    description: 'Sign in with your AichiMochi account to import an existing synced library.',
+                },
             });
             if (selection?.action !== 'attach') {
+                await signOutAfterAbandonedImport();
                 return false;
             }
 
@@ -465,7 +476,8 @@ export class App {
             this.currentProfile = await getSetting(SETTING_KEYS.PROFILE_NAME) || DEFAULTS.PROFILE;
             return true;
         } catch (error) {
-            await customAlert('Cloud Sync Error', `Failed to import from Google Drive: ${stringifySyncEnablementError(error)}`);
+            await signOutAfterAbandonedImport();
+            await customAlert('Cloud Sync Error', `Failed to import from cloud: ${stringifySyncEnablementError(error)}`);
             return false;
         }
     }
@@ -585,7 +597,7 @@ export class App {
                 attentionState = 'dirty';
             } else if (syncStatus.state === 'syncing') {
                 attentionState = 'syncing';
-            } else if (syncStatus.state === 'error' || (syncStatus.sync_profile_id && !syncStatus.google_authenticated)) {
+            } else if (syncStatus.state === 'error' || (syncStatus.sync_profile_id && !syncStatus.authenticated)) {
                 attentionState = 'error';
             } else {
                 attentionState = 'idle';
@@ -625,7 +637,7 @@ export class App {
 
         try {
             const syncStatus = await getSyncStatus();
-            const canRunSync = syncStatus.sync_profile_id && syncStatus.google_authenticated && syncStatus.state !== 'syncing';
+            const canRunSync = syncStatus.sync_profile_id && syncStatus.authenticated && syncStatus.state !== 'syncing';
 
           
             if (canRunSync) {

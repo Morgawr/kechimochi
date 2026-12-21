@@ -192,7 +192,7 @@ async fn main() {
             Err(error) => (
                 rusqlite::Connection::open_in_memory().expect("Failed to open in-memory DB"),
                 WebStartupMode::Blocked(format!(
-                    "Kechimochi could not open this database safely.\n\n{error}"
+                    "AichiMochi could not open this database safely.\n\n{error}"
                 )),
             ),
         }
@@ -1568,7 +1568,7 @@ mod tests {
     async fn startup_error_route_reports_lock_owner_and_blocks_other_apis() {
         let state = setup_state();
         let state_dir = state.data_dir.clone();
-        let startup_error = "Unable to obtain unique lock. Some other process is already running Kechimochi (pid=4242).\n\nLock owner details:\npid=4242\nkind=desktop";
+        let startup_error = "Unable to obtain unique lock. Some other process is already running AichiMochi (pid=4242).\n\nLock owner details:\npid=4242\nkind=desktop";
         *state.startup_mode.lock().await = WebStartupMode::Blocked(startup_error.to_string());
 
         let startup_response = build_app_router(state.clone())

@@ -170,7 +170,7 @@ export class UpdateManager {
                 if (availableRelease) {
                     await this.openAvailableUpdateModal();
                 } else {
-                    await customAlert('Up to date', `Kechimochi ${this.state.installedVersion} is up to date.`);
+                    await customAlert('Up to date', `AichiMochi ${this.state.installedVersion} is up to date.`);
                 }
             }
 

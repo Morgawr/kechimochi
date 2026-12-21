@@ -113,7 +113,7 @@ fn contention_error(lock_path: &Path, owner_path: &Path) -> InstanceLockError {
 
     InstanceLockError {
         message: format!(
-            "Unable to obtain unique lock. Some other process is already running Kechimochi{pid_suffix}.\n\nLock file: {}\n\nLock owner details:\n{owner_details}",
+            "Unable to obtain unique lock. Some other process is already running AichiMochi{pid_suffix}.\n\nLock file: {}\n\nLock owner details:\n{owner_details}",
             lock_path.display(),
         ),
     }
@@ -194,7 +194,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!(
-            "Some other process is already running Kechimochi (pid={})",
+            "Some other process is already running AichiMochi (pid={})",
             std::process::id()
         )));
         assert!(error.contains("kind=desktop"));
@@ -224,7 +224,7 @@ mod tests {
         )
         .to_string();
 
-        assert!(!error.contains("running Kechimochi (pid="));
+        assert!(!error.contains("running AichiMochi (pid="));
         assert!(error.contains("pid=<script>"));
     }
 }

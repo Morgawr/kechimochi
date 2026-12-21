@@ -17,7 +17,8 @@ import {
     getProfilePicture,
     uploadProfilePicture,
     getSyncStatus,
-    disconnectGoogleDrive,
+    signOut,
+    deleteAccount,
     createRemoteSyncProfile,
     runSync,
     replaceLocalFromRemote,
@@ -75,12 +76,11 @@ import { reconcileEnumOrder } from '../media/sorting';
 import type { UpdateManager } from '../update/manager';
 import {
     attachSelectedRemoteProfile,
-    connectGoogleDriveForSync,
-    ENABLE_SYNC_AUTH_TIMEOUT_ERROR,
     resolveSyncEnablementSelection,
     runBlockingStatus,
     runSyncProgressBlockingStatus,
 } from '../sync_enablement';
+import { showAuthModal } from '../auth_modal';
 import {
     isThemeOverrideEnabled,
     getThemeOverrideValue,
@@ -216,8 +216,8 @@ function formatSyncStateLabel(state: SyncConnectionState): string {
 }
 
 function formatSyncStatusLabel(syncStatus: SyncStatus): string {
-    if (syncStatus.sync_profile_id && !syncStatus.google_authenticated) {
-        return 'Reconnect Needed';
+    if (syncStatus.sync_profile_id && !syncStatus.authenticated) {
+        return 'Sign In Needed';
     }
     return formatSyncStateLabel(syncStatus.state);
 }
@@ -241,7 +241,7 @@ function syncStateColor(state: SyncConnectionState): string {
 }
 
 function syncStatusColor(syncStatus: SyncStatus): string {
-    if (syncStatus.sync_profile_id && !syncStatus.google_authenticated) {
+    if (syncStatus.sync_profile_id && !syncStatus.authenticated) {
         return 'var(--danger)';
     }
     return syncStateColor(syncStatus.state);
@@ -286,14 +286,8 @@ function syncCardBorderColor(state: SyncConnectionState): string {
     return 'var(--border-color)';
 }
 
-function isMissingGoogleOAuthConfigError(message: string): boolean {
-    return message.includes('KECHIMOCHI_GOOGLE_CLIENT_ID')
-        || message.includes('KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID')
-        || message.includes('Google Drive sync is not configured');
-}
-
-function isMissingGoogleOAuthClientSecretError(message: string): boolean {
-    return message.includes('client_secret is missing');
+function isMissingCloudSyncConfigError(message: string): boolean {
+    return message.includes('Cloud sync is not configured');
 }
 
 function isSyncTimeoutError(message: string): boolean {
@@ -304,8 +298,12 @@ function isSyncAlreadyInProgressError(message: string): boolean {
     return message.includes('Another sync operation is already in progress');
 }
 
-function isGoogleDriveNotAuthenticatedError(message: string): boolean {
-    return message.includes('Google Drive is not authenticated');
+// Every way the backend says the session is gone (see sync_auth.rs).
+function isNotSignedInError(message: string): boolean {
+    return message.includes('You are not signed in')
+        || message.includes('not authenticated')
+        || message.includes('Sign in to your AichiMochi account')
+        || message.includes('Please sign in again');
 }
 
 function formatBytes(bytes: number, decimals = 1): string {
@@ -595,6 +593,7 @@ export class ProfileView extends Component<ProfileState> {
                     )}
                     <h2 id="profile-name" title="Double click to rename" style="margin: 0; font-size: 2rem; color: var(--text-primary); cursor: pointer; transition: opacity 0.2s;">${currentProfile}</h2>
                     <p style="color: var(--text-secondary); margin-top: 0.5rem;">Manage your profile and data</p>
+                    ${this.renderHeroSignOutControl()}
                 </div>
 
                 ${getServices().supportsReportCardExport() ? renderReportCardButtons(hasLoggedTime) : ''}
@@ -751,6 +750,31 @@ export class ProfileView extends Component<ProfileState> {
         this.setupListeners(content);
     }
 
+    private canSignOut(): boolean {
+        const { syncSupported, syncStatus } = this.state;
+        return Boolean(
+            syncSupported
+            && syncStatus
+            && (syncStatus.authenticated || syncStatus.state !== 'disconnected')
+        );
+    }
+
+    private renderHeroSignOutControl() {
+        if (!this.canSignOut()) {
+            return '';
+        }
+
+        const accountEmail = this.state.syncStatus?.account_email;
+        return html`
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.55rem; margin-top: 0.9rem;">
+                ${accountEmail
+                    ? html`<span id="profile-hero-account-email" style="font-size: 0.85rem; color: var(--text-secondary);">${accountEmail}</span>`
+                    : ''}
+                <button type="button" class="btn btn-ghost" id="profile-header-btn-sign-out">Sign out</button>
+            </div>
+        `;
+    }
+
     private renderAvatar(
         profilePictureSrc: string | null,
         currentProfile: string,
@@ -904,7 +928,7 @@ export class ProfileView extends Component<ProfileState> {
         return html`
             <div class="card" style="display: flex; flex-direction: column; gap: 1rem;">
                 <h3>Updates</h3>
-                <p style="color: var(--text-secondary); font-size: 0.9rem;">Check for new releases and control whether Kechimochi checks automatically on startup.</p>
+                <p style="color: var(--text-secondary); font-size: 0.9rem;">Check for new releases and control whether AichiMochi checks automatically on startup.</p>
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
                     <label for="profile-updates-auto-check" style="display: inline-flex; align-items: center; gap: 0.6rem; color: var(--text-primary); cursor: pointer;">
                         <input id="profile-updates-auto-check" type="checkbox" ${updateState.autoCheckEnabled ? 'checked' : ''} />
@@ -980,7 +1004,7 @@ export class ProfileView extends Component<ProfileState> {
                     <summary style="cursor: pointer; color: var(--text-primary); font-weight: 600;">Advanced settings</summary>
                     <div style="display: flex; flex-direction: column; gap: 0.85rem; margin-top: 1rem;">
                         <div style="padding: 0.9rem 1rem; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent); background: color-mix(in srgb, var(--warning) 8%, transparent); color: var(--text-primary); font-size: 0.88rem; line-height: 1.45;">
-                            This API is unauthenticated. While enabled, local programs can read and change Kechimochi data. LAN access lets other devices on your network do the same. Full API mode also exposes import, export, reset, cover upload, and network proxy endpoints.
+                            This API is unauthenticated. While enabled, local programs can read and change AichiMochi data. LAN access lets other devices on your network do the same. Full API mode also exposes import, export, reset, cover upload, and network proxy endpoints.
                         </div>
 
                         <label for="profile-local-api-lan" style="display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer;">
@@ -1135,8 +1159,8 @@ export class ProfileView extends Component<ProfileState> {
 
     private renderSyncInfoTiles(syncStatus: SyncStatus): HTMLElement[] {
         const tiles: Array<{ label: string; value: string; extra?: HTMLElement }> = [];
-        if (syncStatus.google_account_email) {
-            tiles.push({ label: 'Google account', value: syncStatus.google_account_email });
+        if (syncStatus.account_email) {
+            tiles.push({ label: 'AichiMochi account', value: syncStatus.account_email });
         }
         tiles.push({ label: 'Sync profile', value: syncStatus.profile_name || 'Not attached' });
         if (!isGenericDeviceName(syncStatus.device_name)) {
@@ -1175,19 +1199,22 @@ export class ProfileView extends Component<ProfileState> {
         return html`
             <div style="display: flex; gap: 0.65rem; flex-wrap: wrap; justify-content: flex-end;">
                 <button class="btn btn-primary" id="profile-btn-enable-sync">Enable Sync</button>
-                ${syncStatus.google_authenticated
-                    ? html`<button class="btn btn-ghost" id="profile-btn-disconnect-sync">Disconnect Google</button>`
+                ${syncStatus.authenticated
+                    ? html`<button class="btn btn-ghost" id="profile-btn-sign-out">Sign out</button>`
+                    : ''}
+                ${syncStatus.authenticated
+                    ? html`<button class="btn btn-danger" id="profile-btn-delete-account">Delete account</button>`
                     : ''}
             </div>
         `;
     }
 
     private renderSyncRecoveryPanel(syncStatus: SyncStatus) {
-        const disabled = !syncStatus.google_authenticated || syncStatus.state === 'syncing';
+        const disabled = !syncStatus.authenticated || syncStatus.state === 'syncing';
         const disabledAttr = disabled ? 'disabled' : '';
-        const hint = syncStatus.google_authenticated
+        const hint = syncStatus.authenticated
             ? 'An emergency local backup ZIP will be created first.'
-            : 'Re-authenticate before using these recovery tools.';
+            : 'Sign in before using these recovery tools.';
         const toggleLabel = this.state.showSyncRecoveryTools ? 'Hide tools' : 'Show tools';
 
         return html`
@@ -1224,11 +1251,11 @@ export class ProfileView extends Component<ProfileState> {
     }
 
     private renderConfiguredSyncActions(syncStatus: SyncStatus, hasConflicts: boolean) {
-        if (!syncStatus.google_authenticated) {
+        if (!syncStatus.authenticated) {
             return html`
                 <div style="display: flex; gap: 0.65rem; flex-wrap: wrap; justify-content: flex-end;">
-                    <button class="btn btn-primary" id="profile-btn-reconnect-sync">Re-authenticate</button>
-                    <button class="btn btn-ghost" id="profile-btn-disconnect-sync">Disconnect</button>
+                    <button class="btn btn-primary" id="profile-btn-reconnect-sync">Sign in</button>
+                    <button class="btn btn-ghost" id="profile-btn-sign-out">Sign out</button>
                 </div>
             `;
         }
@@ -1241,7 +1268,8 @@ export class ProfileView extends Component<ProfileState> {
         return html`
             <div style="display: flex; gap: 0.65rem; flex-wrap: wrap; justify-content: flex-end;">
                 ${syncButton}
-                <button class="btn btn-ghost" id="profile-btn-disconnect-sync">Disconnect</button>
+                <button class="btn btn-ghost" id="profile-btn-sign-out">Sign out</button>
+                <button class="btn btn-danger" id="profile-btn-delete-account">Delete account</button>
             </div>
         `;
     }
@@ -1269,16 +1297,16 @@ export class ProfileView extends Component<ProfileState> {
     }
 
     private syncDescription(syncStatus: SyncStatus): string {
-        if (syncStatus.sync_profile_id && !syncStatus.google_authenticated) {
-            return 'This device is still attached to a cloud sync profile, but Google Drive needs to be reconnected before syncing can continue.';
+        if (syncStatus.sync_profile_id && !syncStatus.authenticated) {
+            return 'This device is still attached to a cloud sync profile, but you need to sign in to your AichiMochi account before syncing can continue.';
         }
         if (syncStatus.state !== 'disconnected') {
-            return 'Cloud Sync keeps your media library, logs, milestones, profile name, selected settings, and profile picture aligned through Google Drive.';
+            return 'Cloud Sync keeps your media library, logs, milestones, profile name, selected settings, and profile picture aligned across your devices through cloud sync.';
         }
-        if (syncStatus.google_authenticated) {
-            return 'Your Google account is connected, but this device is not attached to a cloud sync profile yet.';
+        if (syncStatus.authenticated) {
+            return 'Your AichiMochi account is signed in, but this device is not attached to a cloud sync profile yet.';
         }
-        return 'Connect this device to Google Drive to keep your library and progress in sync across installations.';
+        return 'Sign in with an AichiMochi account to keep your library and progress in sync across installations.';
     }
 
     private renderSyncInfoTile(label: string, value: string, fullWidth = false, extra?: HTMLElement) {
@@ -1614,7 +1642,7 @@ export class ProfileView extends Component<ProfileState> {
 
         root.querySelector('#profile-btn-reconnect-sync')?.addEventListener('click', () => {
             this.handleReconnectSync().catch(error => {
-                Logger.error('Failed to reconnect Google Drive', error);
+                Logger.error('Failed to sign in to AichiMochi account', error);
             });
         });
 
@@ -1640,9 +1668,21 @@ export class ProfileView extends Component<ProfileState> {
             });
         });
 
-        root.querySelector('#profile-btn-disconnect-sync')?.addEventListener('click', () => {
-            this.handleDisconnectSync().catch(error => {
-                Logger.error('Failed to disconnect sync', error);
+        root.querySelector('#profile-header-btn-sign-out')?.addEventListener('click', () => {
+            this.handleSignOut().catch(error => {
+                Logger.error('Failed to sign out', error);
+            });
+        });
+
+        root.querySelector('#profile-btn-sign-out')?.addEventListener('click', () => {
+            this.handleSignOut().catch(error => {
+                Logger.error('Failed to sign out', error);
+            });
+        });
+
+        root.querySelector('#profile-btn-delete-account')?.addEventListener('click', () => {
+            this.handleDeleteAccount().catch(error => {
+                Logger.error('Failed to delete account', error);
             });
         });
 
@@ -1891,7 +1931,7 @@ export class ProfileView extends Component<ProfileState> {
 
         return customConfirm(
             'Enable HTTP API',
-            `${details} The HTTP API is unauthenticated, so requests can read and change Kechimochi data. Continue?`,
+            `${details} The HTTP API is unauthenticated, so requests can read and change AichiMochi data. Continue?`,
             'btn-danger',
             'Enable API'
         );
@@ -2029,8 +2069,8 @@ export class ProfileView extends Component<ProfileState> {
 
         try {
             const selection = await resolveSyncEnablementSelection({
-                googleAuthenticated: Boolean(this.state.syncStatus?.google_authenticated),
-                googleEmail: this.state.syncStatus?.google_account_email || null,
+                authenticated: Boolean(this.state.syncStatus?.authenticated),
+                accountEmail: this.state.syncStatus?.account_email || null,
                 withBlockingStatus: this.withBlockingStatus,
             });
             if (!selection) {
@@ -2070,11 +2110,17 @@ export class ProfileView extends Component<ProfileState> {
 
     private async handleReconnectSync() {
         try {
-            await this.connectGoogleDriveForSync();
+            const session = await showAuthModal({
+                initialEmail: this.state.syncStatus?.account_email || null,
+                description: 'Sign in with your AichiMochi account to resume syncing on this device.',
+            });
+            if (!session) {
+                return;
+            }
             await this.refreshSyncData(this.state.showSyncConflicts);
             await customAlert(
-                'Google Drive Reconnected',
-                'Google Drive authentication was restored for this device. You can sync again now.'
+                'Signed In',
+                'Your AichiMochi account is signed in on this device. You can sync again now.'
             );
         } catch (error) {
             await this.showEnableSyncError(error);
@@ -2084,10 +2130,12 @@ export class ProfileView extends Component<ProfileState> {
 
     private async handleRunSync() {
         try {
-            await this.ensureGoogleDriveConnected(this.state.showSyncConflicts);
+            if (!(await this.ensureAuthenticated(this.state.showSyncConflicts))) {
+                return;
+            }
 
             const result = await this.withSyncProgressBlockingStatus(
-                'Syncing to Google Drive',
+                'Syncing to Cloud',
                 'Checking for local and remote changes, then publishing any merged updates...',
                 'run_sync',
                 () => runSync()
@@ -2117,10 +2165,10 @@ export class ProfileView extends Component<ProfileState> {
             ));
         } catch (error) {
             const message = stringifyError(error);
-            if (isGoogleDriveNotAuthenticatedError(message)) {
+            if (isNotSignedInError(message)) {
                 await customAlert(
-                    'Google Drive Reconnect Needed',
-                    'This device is no longer authenticated with Google Drive. Use Re-authenticate in the Cloud Sync card, then try syncing again.'
+                    'Sign In Needed',
+                    'This device is no longer signed in to your AichiMochi account. Use Sign in in the Cloud Sync card, then try syncing again.'
                 );
                 await this.refreshSyncData(this.state.showSyncConflicts);
                 return;
@@ -2133,7 +2181,7 @@ export class ProfileView extends Component<ProfileState> {
     private async handleReplaceLocalFromRemote() {
         if (!(await customConfirm(
             'Replace Local From Remote',
-            'This will create an emergency local backup ZIP, then overwrite this device\'s local media, logs, milestones, sync conflicts, and sync status from the latest Google Drive snapshot. Google Drive data will not be changed.',
+            'This will create an emergency local backup ZIP, then overwrite this device\'s local media, logs, milestones, sync conflicts, and sync status from the latest cloud snapshot. Cloud data will not be changed.',
             'btn-danger',
             'Replace Local'
         ))) {
@@ -2141,7 +2189,9 @@ export class ProfileView extends Component<ProfileState> {
         }
 
         try {
-            await this.ensureGoogleDriveConnected(this.state.showSyncConflicts);
+            if (!(await this.ensureAuthenticated(this.state.showSyncConflicts))) {
+                return;
+            }
 
             const result = await this.withSyncProgressBlockingStatus(
                 'Replacing Local Data From Cloud Sync',
@@ -2167,7 +2217,7 @@ export class ProfileView extends Component<ProfileState> {
     private async handleForcePublishLocalAsRemote() {
         if (!(await customConfirm(
             'Force Publish Local',
-            'This will create an emergency local backup ZIP, then overwrite the Google Drive sync head with this device\'s current local state. Other devices will receive these changes the next time they sync.',
+            'This will create an emergency local backup ZIP, then overwrite the cloud sync head with this device\'s current local state. Other devices will receive these changes the next time they sync.',
             'btn-danger',
             'Force Publish'
         ))) {
@@ -2175,7 +2225,9 @@ export class ProfileView extends Component<ProfileState> {
         }
 
         try {
-            await this.ensureGoogleDriveConnected(this.state.showSyncConflicts);
+            if (!(await this.ensureAuthenticated(this.state.showSyncConflicts))) {
+                return;
+            }
 
             const result = await this.withSyncProgressBlockingStatus(
                 'Force Publishing Local Data',
@@ -2206,42 +2258,88 @@ export class ProfileView extends Component<ProfileState> {
         }
     }
 
-    private async connectGoogleDriveForSync() {
-        return connectGoogleDriveForSync(
-            this.withBlockingStatus,
-            'Complete the Google sign-in flow to keep going.',
-        );
-    }
-
-    private async ensureGoogleDriveConnected(showConflictsOnRefresh: boolean) {
-        if (this.state.syncStatus?.google_authenticated) {
-            return;
+    private async ensureAuthenticated(showConflictsOnRefresh: boolean): Promise<boolean> {
+        if (this.state.syncStatus?.authenticated) {
+            return true;
         }
 
-        await this.connectGoogleDriveForSync();
+        const session = await showAuthModal({
+            initialEmail: this.state.syncStatus?.account_email || null,
+            description: 'Sign in with your AichiMochi account to continue.',
+        });
+        if (!session) {
+            return false;
+        }
         await this.refreshSyncData(showConflictsOnRefresh);
+        return true;
     }
 
-    private async handleDisconnectSync() {
+    private async handleSignOut() {
         const syncStatus = this.state.syncStatus;
         const message = syncStatus?.sync_profile_id
-            ? 'Disconnecting will remove Google credentials and local sync metadata from this device. Your local media, logs, and milestones will stay on this installation.'
-            : 'Disconnecting will remove the saved Google account from this device.';
+            ? 'Signing out will unlink this device from its cloud sync profile and remove saved AichiMochi account credentials from this device. Your local media, logs, and milestones will stay on this installation.'
+            : 'Signing out will remove the saved AichiMochi account session from this device.';
 
-        if (!(await customConfirm('Disconnect Cloud Sync', message, 'btn-danger', 'Disconnect'))) {
+        if (!(await customConfirm('Sign Out', message, 'btn-danger', 'Sign out'))) {
             return;
         }
 
         try {
             await this.withBlockingStatus(
-                'Disconnecting Cloud Sync',
-                'Removing local sync metadata and Google credentials from this device...',
-                () => disconnectGoogleDrive()
+                'Signing Out',
+                'Removing local sync link and saved credentials from this device...',
+                () => signOut()
             );
             await this.refreshSyncData(false);
-            await customAlert('Cloud Sync Disconnected', 'Cloud Sync has been disconnected from this device. Your local library data is unchanged.');
+            globalThis.dispatchEvent(new CustomEvent(EVENTS.LOCAL_DATA_CHANGED));
+            await customAlert('Signed Out', 'You have been signed out on this device. Your local library data is unchanged.');
         } catch (error) {
-            await customAlert('Cloud Sync Error', `Failed to disconnect: ${stringifyError(error)}`);
+            await customAlert('Cloud Sync Error', `Failed to sign out: ${stringifyError(error)}`);
+            await this.refreshSyncData();
+        }
+    }
+
+    private async handleDeleteAccount() {
+        if (!(await customConfirm(
+            'Delete Account',
+            'This will permanently delete your AichiMochi account and all of its cloud sync data. Your local media, logs, and milestones on this device will be kept.',
+            'btn-danger',
+            'Continue'
+        ))) {
+            return;
+        }
+
+        const password = await customPrompt(
+            'Confirm Account Deletion',
+            '',
+            'Enter your AichiMochi account password to permanently delete your account and cloud data.',
+            {
+                inputType: 'password',
+                confirmButtonClass: 'btn-danger',
+                confirmButtonText: 'Delete Account',
+            }
+        );
+        if (password === null) {
+            return;
+        }
+        if (!password) {
+            await customAlert('Delete Account', 'Password is required to delete your account.');
+            return;
+        }
+
+        try {
+            await this.withBlockingStatus(
+                'Deleting Account',
+                'Deleting your cloud data and AichiMochi account...',
+                () => deleteAccount(password)
+            );
+            await this.refreshSyncData(false);
+            await customAlert(
+                'Account Deleted',
+                'Your AichiMochi account and cloud data have been permanently deleted. Your local library data is unchanged.'
+            );
+        } catch (error) {
+            await customAlert('Delete Account Error', `Failed to delete account: ${stringifyError(error)}`);
             await this.refreshSyncData();
         }
     }
@@ -2297,7 +2395,7 @@ export class ProfileView extends Component<ProfileState> {
 
             await customAlert(
                 'All Conflicts Resolved',
-                'The conflict queue is now empty. Run Sync Now to publish the merged state to Google Drive.'
+                'The conflict queue is now empty. Run Sync Now to publish the merged state to the cloud.'
             );
         } catch (error) {
             await customAlert('Conflict Resolution Failed', `Failed to resolve the conflict: ${stringifyError(error)}`);
@@ -2438,31 +2536,17 @@ export class ProfileView extends Component<ProfileState> {
 
     private async showEnableSyncError(error: unknown) {
         const message = stringifyError(error);
-        if (isMissingGoogleOAuthConfigError(message)) {
+        if (isMissingCloudSyncConfigError(message)) {
             await customAlert(
                 'Cloud Sync Setup Needed',
-                'Google Drive sign-in is unavailable right now because this app is missing required authentication settings. Please try a newer build or contact the app developer.'
-            );
-            return;
-        }
-        if (isMissingGoogleOAuthClientSecretError(message)) {
-            await customAlert(
-                'Cloud Sync OAuth Config Error',
-                'Google Drive sign-in could not be completed because this app is missing part of its authentication setup. Please try a newer build or contact the app developer.'
-            );
-            return;
-        }
-        if (message.includes(ENABLE_SYNC_AUTH_TIMEOUT_ERROR)) {
-            await customAlert(
-                'Google Sign-In Timed Out',
-                'The Google sign-in flow did not finish in time. Please try Enable Sync again.'
+                'Cloud sync is unavailable right now because this app is missing required authentication settings. Please try a newer build or contact the app developer.'
             );
             return;
         }
         if (isSyncTimeoutError(message)) {
             await customAlert(
                 'Cloud Sync Timed Out',
-                'Google Drive took too long to respond while enabling sync. Please try again.'
+                'Cloud sync took too long to respond while enabling sync. Please try again.'
             );
             return;
         }

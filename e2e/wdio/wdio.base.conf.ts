@@ -11,7 +11,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { prepareTestDir, cleanupTestDir } from '../helpers/setup.js';
-import { startSyncMockServer, stopSyncMockServer } from '../helpers/sync-mock.js';
+import { endFirebaseSyncSession, prepareFirebaseSyncSession } from '../helpers/firebase-sync.js';
 import { assertRegistryMatchesSpecs, getSpecSetup } from '../config/spec-setup.js';
 import { Logger } from '../../src/logger';
 import { moveArtifactsToFinalDirectory, seedSyncBackupFixture } from './config-helpers.js';
@@ -177,7 +177,7 @@ export function makeConfig(
       if (setup.needsTokenStoreOverride || setup.needsSyncBackupFixture) {
         sessionEnv = {
           ...sessionEnv,
-          KECHIMOCHI_SYNC_TEST_TOKEN_STORE_PATH: path.join(testDirectory, 'e2e_google_tokens.json'),
+          KECHIMOCHI_SYNC_TEST_TOKEN_STORE_PATH: path.join(testDirectory, 'e2e_auth_session.json'),
         };
       }
 
@@ -188,18 +188,10 @@ export function makeConfig(
         };
       }
 
-      if (setup.needsSyncMock) {
-        const syncMock = await startSyncMockServer();
-        sessionEnv = {
-          ...sessionEnv,
-          KECHIMOCHI_GOOGLE_CLIENT_ID: syncMock.clientId,
-          KECHIMOCHI_GOOGLE_AUTH_ENDPOINT: syncMock.authEndpoint,
-          KECHIMOCHI_GOOGLE_TOKEN_ENDPOINT: syncMock.tokenEndpoint,
-          KECHIMOCHI_GOOGLE_DRIVE_API_BASE_URL: syncMock.driveApiBaseUrl,
-          KECHIMOCHI_GOOGLE_DRIVE_UPLOAD_BASE_URL: syncMock.driveUploadBaseUrl,
-          KECHIMOCHI_SYNC_TEST_AUTO_OPEN: '1',
-        };
-        Logger.info(`[e2e] [${specName}] Using local sync mock server at ${syncMock.baseUrl}`);
+      if (setup.needsFirebaseSync) {
+        const firebaseEnv = await prepareFirebaseSyncSession({ precreate: setup.precreateSyncAccount });
+        sessionEnv = { ...sessionEnv, ...firebaseEnv };
+        Logger.info(`[e2e] [${specName}] Using Firebase emulators (auth ${firebaseEnv.FIREBASE_AUTH_EMULATOR_HOST}, firestore ${firebaseEnv.FIRESTORE_EMULATOR_HOST})`);
       }
 
       // 3. Worker-offset port assignment.
@@ -261,7 +253,7 @@ export function makeConfig(
         await moveArtifactsToFinalDirectory(stageDirectory, specName, finalDirectory);
       }
 
-      await stopSyncMockServer();
+      endFirebaseSyncSession();
 
       const testDirectory = process.env.KECHIMOCHI_DATA_DIR;
       if (testDirectory && specName) {

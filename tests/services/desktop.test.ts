@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { join, resolve } from 'node:path';
 import { DesktopServices } from '../../src/services/desktop';
+import { syncAppShell } from '../../src/app_shell';
 import { onBackButtonPress } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -8,7 +9,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as tauriOpen, save as tauriSave } from '@tauri-apps/plugin-dialog';
 import {
     buildConnectedSyncStatus,
-    buildGoogleDriveAuthSession,
+    buildAuthSession,
     buildRemoteSyncProfileSummary,
     buildSyncActionResult,
     buildSyncAttachPreview,
@@ -224,7 +225,11 @@ describe('DesktopServices', () => {
     it('routes sync actions through invoke', async () => {
         vi.mocked(invoke)
             .mockResolvedValueOnce(buildSyncStatus())
-            .mockResolvedValueOnce(buildGoogleDriveAuthSession({ google_account_email: 'user@example.com' }))
+            .mockResolvedValueOnce(buildAuthSession({ email: 'user@example.com' }))
+            .mockResolvedValueOnce(buildAuthSession({ email: 'new@example.com' }))
+            .mockResolvedValueOnce(buildAuthSession({ email: 'user@example.com' }))
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(undefined)
             .mockResolvedValueOnce(undefined)
             .mockResolvedValueOnce([buildRemoteSyncProfileSummary({ profile_name: 'Desk', last_writer_device_id: 'dev_1' })])
             .mockResolvedValueOnce(buildSyncAttachPreview({
@@ -257,8 +262,12 @@ describe('DesktopServices', () => {
             }));
 
         await expect(services.getSyncStatus()).resolves.toMatchObject({ state: 'disconnected' });
-        await expect(services.connectGoogleDrive()).resolves.toMatchObject({ device_id: 'dev_1' });
-        await expect(services.disconnectGoogleDrive()).resolves.toBeUndefined();
+        await expect(services.getAuthSession()).resolves.toMatchObject({ device_id: 'dev_1', email: 'user@example.com' });
+        await expect(services.signUp('new@example.com', 'pass123')).resolves.toMatchObject({ email: 'new@example.com' });
+        await expect(services.signIn('user@example.com', 'pass123')).resolves.toMatchObject({ email: 'user@example.com' });
+        await expect(services.sendPasswordReset('user@example.com')).resolves.toBeUndefined();
+        await expect(services.signOut()).resolves.toBeUndefined();
+        await expect(services.deleteAccount('pass123')).resolves.toBeUndefined();
         await expect(services.listRemoteSyncProfiles()).resolves.toHaveLength(1);
         await expect(services.previewAttachRemoteSyncProfile('prof_1')).resolves.toMatchObject({ conflict_count: 1 });
         await expect(services.createRemoteSyncProfile()).resolves.toMatchObject({ published_snapshot_id: 'snap_2' });
@@ -274,17 +283,21 @@ describe('DesktopServices', () => {
         });
 
         expect(invoke).toHaveBeenNthCalledWith(1, 'get_sync_status');
-        expect(invoke).toHaveBeenNthCalledWith(2, 'connect_google_drive');
-        expect(invoke).toHaveBeenNthCalledWith(3, 'disconnect_google_drive');
-        expect(invoke).toHaveBeenNthCalledWith(4, 'list_remote_sync_profiles');
-        expect(invoke).toHaveBeenNthCalledWith(5, 'preview_attach_remote_sync_profile', { profileId: 'prof_1' });
-        expect(invoke).toHaveBeenNthCalledWith(6, 'create_remote_sync_profile');
-        expect(invoke).toHaveBeenNthCalledWith(7, 'attach_remote_sync_profile', { profileId: 'prof_1' });
-        expect(invoke).toHaveBeenNthCalledWith(8, 'run_sync');
-        expect(invoke).toHaveBeenNthCalledWith(9, 'replace_local_from_remote');
-        expect(invoke).toHaveBeenNthCalledWith(10, 'force_publish_local_as_remote');
-        expect(invoke).toHaveBeenNthCalledWith(11, 'get_sync_conflicts');
-        expect(invoke).toHaveBeenNthCalledWith(12, 'resolve_sync_conflict', {
+        expect(invoke).toHaveBeenNthCalledWith(2, 'auth_get_session');
+        expect(invoke).toHaveBeenNthCalledWith(3, 'auth_sign_up', { email: 'new@example.com', password: 'pass123' });
+        expect(invoke).toHaveBeenNthCalledWith(4, 'auth_sign_in', { email: 'user@example.com', password: 'pass123' });
+        expect(invoke).toHaveBeenNthCalledWith(5, 'auth_send_password_reset', { email: 'user@example.com' });
+        expect(invoke).toHaveBeenNthCalledWith(6, 'auth_sign_out');
+        expect(invoke).toHaveBeenNthCalledWith(7, 'auth_delete_account', { password: 'pass123' });
+        expect(invoke).toHaveBeenNthCalledWith(8, 'list_remote_sync_profiles');
+        expect(invoke).toHaveBeenNthCalledWith(9, 'preview_attach_remote_sync_profile', { profileId: 'prof_1' });
+        expect(invoke).toHaveBeenNthCalledWith(10, 'create_remote_sync_profile');
+        expect(invoke).toHaveBeenNthCalledWith(11, 'attach_remote_sync_profile', { profileId: 'prof_1' });
+        expect(invoke).toHaveBeenNthCalledWith(12, 'run_sync');
+        expect(invoke).toHaveBeenNthCalledWith(13, 'replace_local_from_remote');
+        expect(invoke).toHaveBeenNthCalledWith(14, 'force_publish_local_as_remote');
+        expect(invoke).toHaveBeenNthCalledWith(15, 'get_sync_conflicts');
+        expect(invoke).toHaveBeenNthCalledWith(16, 'resolve_sync_conflict', {
             conflictIndex: 0,
             conflictToken: 'conflict_0',
             resolution: { kind: 'media_field', side: 'local' },
@@ -362,17 +375,69 @@ describe('DesktopServices', () => {
     it('disables window controls for Android runtimes', () => {
         vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 8) Tauri/2.0' });
 
-        expect(new DesktopServices().supportsLocalHttpApi()).toBe(false);
-        expect(new DesktopServices().supportsWindowControls()).toBe(false);
+        const androidServices = new DesktopServices();
+        expect(androidServices.supportsLocalHttpApi()).toBe(false);
+        expect(androidServices.supportsWindowControls()).toBe(false);
+        expect(androidServices.supportsReportCardExport()).toBe(false);
     });
 
-    it('uses the Android native Google auth plugin before completing sign-in', async () => {
+    it('detects iPhone WKWebView as mobile-app and disables desktop-only capabilities', async () => {
+        vi.stubGlobal('navigator', {
+            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+            maxTouchPoints: 5,
+        });
+        document.body.innerHTML = '<div id="desktop-title-bar"></div>';
+        delete document.body.dataset.runtime;
+
+        const iosServices = new DesktopServices();
+        expect(iosServices.isDesktop()).toBe(true);
+        expect(iosServices.supportsWindowControls()).toBe(false);
+        expect(iosServices.supportsLocalHttpApi()).toBe(false);
+        expect(iosServices.supportsReportCardExport()).toBe(false);
+
+        syncAppShell(iosServices.isDesktop(), iosServices.supportsWindowControls());
+        expect(document.body.dataset.runtime).toBe('mobile-app');
+        expect(document.getElementById('desktop-title-bar')).toBeNull();
+
+        iosServices.closeWindow();
+        expect(minimize).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+        expect(invoke).not.toHaveBeenCalledWith('plugin:window-state|save_window_state', expect.anything());
+
+        const unsubscribe = await iosServices.subscribeSystemBack(vi.fn());
+        expect(onBackButtonPress).not.toHaveBeenCalled();
+        unsubscribe();
+    });
+
+    it('detects iPadOS desktop-mode UA via maxTouchPoints while keeping macOS desktop unchanged', () => {
+        vi.stubGlobal('navigator', {
+            userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+            maxTouchPoints: 5,
+        });
+
+        const ipadServices = new DesktopServices();
+        expect(ipadServices.supportsWindowControls()).toBe(false);
+        expect(ipadServices.supportsLocalHttpApi()).toBe(false);
+        expect(ipadServices.supportsReportCardExport()).toBe(false);
+
+        vi.stubGlobal('navigator', {
+            userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+            maxTouchPoints: 0,
+        });
+
+        const macServices = new DesktopServices();
+        expect(macServices.supportsWindowControls()).toBe(true);
+        expect(macServices.supportsLocalHttpApi()).toBe(true);
+        expect(macServices.supportsReportCardExport()).toBe(true);
+    });
+
+    it('invokes auth_sign_in on Android runtimes', async () => {
         vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 8) Tauri/2.0' });
-        vi.mocked(invoke).mockResolvedValueOnce(buildGoogleDriveAuthSession({ google_account_email: null }));
+        vi.mocked(invoke).mockResolvedValueOnce(buildAuthSession());
 
-        await expect(new DesktopServices().connectGoogleDrive()).resolves.toMatchObject({ device_id: 'dev_1' });
+        await expect(new DesktopServices().signIn('sync@example.com', 'pass123')).resolves.toMatchObject({ device_id: 'dev_1' });
 
-        expect(invoke).toHaveBeenCalledWith('connect_google_drive');
+        expect(invoke).toHaveBeenCalledWith('auth_sign_in', { email: 'sync@example.com', password: 'pass123' });
     });
 
     it('loads timeline events through invoke', async () => {

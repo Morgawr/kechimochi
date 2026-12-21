@@ -24,6 +24,37 @@ Status](https://sonarcloud.io/api/project_badges/measure?project=Morgawr_kechimo
 
 ---
 
+## About this fork: AichiMochi
+
+AichiMochi is a fork of [Morgawr/kechimochi](https://github.com/Morgawr/kechimochi). It keeps everything Kechimochi does and adds cloud sync that works the same way on every platform, including iPhone and iPad. The changes live on the [`firebase-sync`](https://github.com/ZanjiOfficial/kechimochiIOS/tree/firebase-sync) branch.
+
+### What was added, and why
+
+*   **Firebase sync instead of Google Drive sync.** The original synced through each user's Google Drive, which needs a separate Google OAuth client for every platform and a native Google sign-in plugin on Android, and had no iOS path. AichiMochi syncs through Firebase (Authentication and Firestore) over plain HTTPS from the Rust backend, so one implementation serves Windows, macOS, Linux, Android, iOS and iPadOS.
+*   **AichiMochi accounts with email and password.** Sign in, sign out and delete your account from the Profile tab. Deleting the account removes all of its cloud data. Email and password works the same everywhere without platform-specific login SDKs.
+*   **Runs on Firebase's free plan.** Cloud Storage requires the paid Blaze plan, so library snapshots and cover images are stored as chunked Firestore documents instead, each verified by size and SHA-256 on download. Only the newest snapshots are kept, so storage stays inside the free quota.
+*   **Safe concurrent sync.** Each profile's manifest is updated with Firestore compare-and-swap preconditions, so two devices syncing at the same moment can't overwrite each other. The loser retries, and any genuine conflicts go to the existing per-field conflict review.
+*   **Per-user security rules.** Each account can only read and write its own `users/{uid}` data. The rules have their own test suite.
+*   **iOS and iPadOS app.** A new Xcode target with the same UI as the other platforms. Phones get the mobile layout with bottom navigation, and larger iPads get the desktop layout.
+*   **Login secrets kept out of reach.**
+    *   Desktop and Apple platforms keep the login in the OS keychain or credential store. Only the refresh token is stored, which keeps it under Windows Credential Manager's size limit; the short-lived ID token stays in memory.
+    *   Android keeps it in an app-private file that is excluded from Android cloud backups and phone-to-phone transfers, so a new phone has to sign in again. The sync device ID is excluded too, so each phone gets its own.
+    *   Signing out discards the stored tokens, and an expired token is refreshed and retried once instead of failing the sync.
+*   **Renamed to AichiMochi.** Only the user-visible name changed, to keep the fork distinct from the upstream app. Internal identifiers stay the same.
+*   **More tests.** Firebase emulator integration tests, including multiple devices editing and deleting concurrently, security-rule tests, and a Docker-based Linux end-to-end suite for cloud sync. CI runs the desktop end-to-end suite against the local Firebase emulators.
+
+### Platform status
+
+| Platform | Status |
+|---|---|
+| Linux | Unit and end-to-end cloud-sync tests pass (Docker) |
+| macOS | Builds and runs |
+| Android | Sign-in, sync between devices and staying signed in after restart verified on emulators |
+| iOS / iPadOS | Sign-in, sync across iPhone, iPad and iPad mini, and staying signed in verified on simulators |
+| Windows | Not yet tested on a Windows machine |
+
+---
+
 Status: Beta.
 
 ## Log and Visualize Your Japanese Immersion
@@ -63,14 +94,14 @@ Customizable themes and a profile picture let you personalize the app while keep
 
 ### Cloud Sync
 
-Desktop and Android builds support optional Google Drive cloud sync, allowing you to keep your media library, activity logs, milestones, settings, and profile picture in sync across multiple devices or installations.
+Desktop, Android and iOS builds support optional cloud sync through an AichiMochi account (Firebase), allowing you to keep your media library, activity logs, milestones, settings, and profile picture in sync across multiple devices or installations.
 
 Media sync uses a private stable identity. If local and cloud independently contain the same exact title and variant under different identities, sync pauses before changing the database and asks you to either combine their histories or rename one entry and keep both.
 
-*   **Sign in with Google**: Authenticate with a Google account directly from the profile tab.
+*   **AichiMochi Account**: Create an account or sign in with email and password from the profile tab; sign out or delete the account and all of its cloud data from the same place. Local data always stays on the device.
 *   **Conflict Resolution**: Per-field conflict review when changes from different devices cannot be merged automatically.
 *   **Recovery Actions**: Force-publish local state or restore from the remote snapshot when needed.
-*   **Safety Backups**: Kechimochi creates a local emergency backup ZIP before any sync operation that overwrites local data.
+*   **Safety Backups**: AichiMochi creates a local emergency backup ZIP before any sync operation that overwrites local data.
 
 ### Reading Analysis
 

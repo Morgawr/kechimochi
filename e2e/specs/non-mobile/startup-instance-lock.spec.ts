@@ -13,10 +13,10 @@ describe('Instance Lock Startup Warning', () => {
     const alertBody = await $('#alert-body');
     await alertBody.waitForDisplayed({ timeout: STARTUP_ERROR_TIMEOUT_MS });
 
-    expect(await $('h1').getText()).toBe('Kechimochi is already running');
+    expect(await $('h1').getText()).toBe('AichiMochi is already running');
     const alertText = await alertBody.getText();
     expect(alertText).toContain(
-      'Unable to obtain unique lock. Some other process is already running Kechimochi (pid=4242).',
+      'Unable to obtain unique lock. Some other process is already running AichiMochi (pid=4242).',
     );
     expect(alertText).toContain('kind=e2e-lock-holder');
     expect(alertText).toContain('started_at=2026-07-21T13:42:09Z');

@@ -245,7 +245,7 @@ describe('WebServices', () => {
     });
 
     it('loads startup lock failures from the web server', async () => {
-        const startupError = 'Unable to obtain unique lock. Some other process is already running Kechimochi (pid=4242).';
+        const startupError = 'Unable to obtain unique lock. Some other process is already running AichiMochi (pid=4242).';
         fetchMock.mockResolvedValue(okJson(startupError));
 
         await expect(services.getStartupError()).resolves.toBe(startupError);
@@ -524,8 +524,12 @@ describe('WebServices', () => {
     it('rejects cloud sync operations in web mode', async () => {
         const unsupportedCalls: Array<Promise<unknown>> = [
             services.getSyncStatus(),
-            services.connectGoogleDrive(),
-            services.disconnectGoogleDrive(),
+            services.getAuthSession(),
+            services.signUp('user@example.com', 'pass123'),
+            services.signIn('user@example.com', 'pass123'),
+            services.sendPasswordReset('user@example.com'),
+            services.signOut(),
+            services.deleteAccount('pass123'),
             services.listRemoteSyncProfiles(),
             services.previewAttachRemoteSyncProfile('profile_1'),
             services.createRemoteSyncProfile(),

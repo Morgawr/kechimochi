@@ -40,7 +40,7 @@ import type {
     ProfilePicture,
     LocalHttpApiConfig,
     LocalHttpApiStatus,
-    GoogleDriveAuthSession,
+    AuthSession,
     RemoteSyncProfileSummary,
     SyncActionResult,
     SyncAttachPreview,
@@ -257,8 +257,12 @@ export class WebServices implements AppServices {
     getProfilePicture():                     Promise<ProfilePicture | null> { return get('/profile-picture'); }
     deleteProfilePicture():                  Promise<void>              { return del('/profile-picture'); }
     getSyncStatus():                         Promise<SyncStatus>        { return Promise.reject(syncUnavailableError()); }
-    connectGoogleDrive():                    Promise<GoogleDriveAuthSession> { return Promise.reject(syncUnavailableError()); }
-    disconnectGoogleDrive():                 Promise<void>              { return Promise.reject(syncUnavailableError()); }
+    getAuthSession():                        Promise<AuthSession | null> { return Promise.reject(syncUnavailableError()); }
+    signUp(_email: string, _password: string): Promise<AuthSession>     { return Promise.reject(syncUnavailableError()); }
+    signIn(_email: string, _password: string): Promise<AuthSession>     { return Promise.reject(syncUnavailableError()); }
+    sendPasswordReset(_email: string):       Promise<void>              { return Promise.reject(syncUnavailableError()); }
+    signOut():                               Promise<void>              { return Promise.reject(syncUnavailableError()); }
+    deleteAccount(_password: string):        Promise<void>              { return Promise.reject(syncUnavailableError()); }
     listRemoteSyncProfiles():                Promise<RemoteSyncProfileSummary[]> { return Promise.reject(syncUnavailableError()); }
     previewAttachRemoteSyncProfile(_profileId: string): Promise<SyncAttachPreview> { return Promise.reject(syncUnavailableError()); }
     createRemoteSyncProfile():               Promise<SyncActionResult>  { return Promise.reject(syncUnavailableError()); }

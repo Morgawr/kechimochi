@@ -23,7 +23,7 @@ describe('app_version helpers', () => {
             version: '1.0.0',
             channel: 'release',
             releaseStage: 'stable',
-        })).toBe('Kechimochi VERSION 1.0.0');
+        })).toBe('AichiMochi VERSION 1.0.0');
     });
 
     it('exposes bundled release metadata', () => {

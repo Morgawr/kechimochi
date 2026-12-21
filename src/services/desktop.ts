@@ -42,7 +42,7 @@ import type {
     ProfilePicture,
     LocalHttpApiConfig,
     LocalHttpApiStatus,
-    GoogleDriveAuthSession,
+    AuthSession,
     RemoteSyncProfileSummary,
     SyncActionResult,
     SyncAttachPreview,
@@ -63,8 +63,22 @@ export class DesktopServices implements AppServices {
         return /\bAndroid\b/i.test(ua);
     }
 
+    private isIosRuntime(): boolean {
+        const ua = navigator.userAgent || '';
+        if (/\b(?:iPhone|iPad|iPod)\b/i.test(ua)) {
+            return true;
+        }
+        // iPadOS 13+ WKWebView can report a Macintosh UA while exposing multi-touch.
+        const maxTouchPoints = typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
+        return /\bMacintosh\b/i.test(ua) && maxTouchPoints > 1;
+    }
+
+    private isMobileRuntime(): boolean {
+        return this.isAndroidRuntime() || this.isIosRuntime();
+    }
+
     private supportsDesktopWindowControls(): boolean {
-        return !this.isAndroidRuntime();
+        return !this.isMobileRuntime();
     }
 
     private getWin() {
@@ -145,8 +159,12 @@ export class DesktopServices implements AppServices {
     getProfilePicture():                     Promise<ProfilePicture | null> { return invoke('get_profile_picture'); }
     deleteProfilePicture():                  Promise<void>            { return invoke('delete_profile_picture'); }
     getSyncStatus():                         Promise<SyncStatus>      { return invoke('get_sync_status'); }
-    connectGoogleDrive():                    Promise<GoogleDriveAuthSession> { return invoke('connect_google_drive'); }
-    disconnectGoogleDrive():                 Promise<void>            { return invoke('disconnect_google_drive'); }
+    getAuthSession():                        Promise<AuthSession | null> { return invoke('auth_get_session'); }
+    signUp(email: string, password: string): Promise<AuthSession>     { return invoke('auth_sign_up', { email, password }); }
+    signIn(email: string, password: string): Promise<AuthSession>     { return invoke('auth_sign_in', { email, password }); }
+    sendPasswordReset(email: string):        Promise<void>            { return invoke('auth_send_password_reset', { email }); }
+    signOut():                               Promise<void>            { return invoke('auth_sign_out'); }
+    deleteAccount(password: string):         Promise<void>            { return invoke('auth_delete_account', { password }); }
     listRemoteSyncProfiles():                Promise<RemoteSyncProfileSummary[]> { return invoke('list_remote_sync_profiles'); }
     previewAttachRemoteSyncProfile(profileId: string): Promise<SyncAttachPreview> {
         return invoke('preview_attach_remote_sync_profile', { profileId });
@@ -348,6 +366,9 @@ export class DesktopServices implements AppServices {
             Promise.resolve(this.getWin().minimize()).catch(() => undefined);
             return;
         }
+        if (this.isIosRuntime()) {
+            return;
+        }
         // Persist immediately before closing. The plugin also saves on the
         // application Exit event, but some window managers terminate the
         // WebView before that event can finish writing the state file.
@@ -370,7 +391,7 @@ export class DesktopServices implements AppServices {
     }
 
     isDesktop(): boolean { return true; }
-    supportsLocalHttpApi(): boolean { return !this.isAndroidRuntime(); }
+    supportsLocalHttpApi(): boolean { return !this.isMobileRuntime(); }
     supportsWindowControls(): boolean { return this.supportsDesktopWindowControls(); }
-    supportsReportCardExport(): boolean { return !this.isAndroidRuntime(); }
+    supportsReportCardExport(): boolean { return !this.isMobileRuntime(); }
 }

@@ -63,8 +63,12 @@ function createServices(): TestServices {
         getProfilePicture: vi.fn(),
         deleteProfilePicture: vi.fn(),
         getSyncStatus: vi.fn(),
-        connectGoogleDrive: vi.fn(),
-        disconnectGoogleDrive: vi.fn(),
+        getAuthSession: vi.fn(),
+        signUp: vi.fn(),
+        signIn: vi.fn(),
+        sendPasswordReset: vi.fn(),
+        signOut: vi.fn(),
+        deleteAccount: vi.fn(),
         listRemoteSyncProfiles: vi.fn(),
         previewAttachRemoteSyncProfile: vi.fn(),
         createRemoteSyncProfile: vi.fn(),
@@ -242,7 +246,7 @@ describe('UpdateManager', () => {
         const manager = await initializeManager(services, { isFreshInstall: false });
         await manager.checkForUpdates({ manual: true });
 
-        expect(modals.customAlert).toHaveBeenCalledWith('Up to date', 'Kechimochi 1.0.0 is up to date.');
+        expect(modals.customAlert).toHaveBeenCalledWith('Up to date', 'AichiMochi 1.0.0 is up to date.');
     });
 
     it('fails silently for automatic checks but surfaces an error for manual checks', async () => {

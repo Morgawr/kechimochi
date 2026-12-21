@@ -1,10 +1,45 @@
 import { dismissAlert, confirmAction, findTopmostVisibleOverlay, getTopmostVisibleOverlay, safeClick, waitForNoActiveOverlays } from './common.js';
 import { navigateTo, verifyActiveView } from './navigation.js';
+import { setText } from './form-controls.js';
+import { getSyncAccount, markSyncAccountCreated } from './firebase-sync.js';
 
 const SYNC_ALERT_TIMEOUT_MS = 20_000;
 const SYNC_OVERLAY_TIMEOUT_MS = 6_000;
 const SYNC_ENABLEMENT_TIMEOUT_MS = 12_000;
 const SYNC_RECOVERY_TIMEOUT_MS = 8_000;
+
+/**
+ * Fills in the AichiMochi account form with this spec's emulator account:
+ * "Create account" the first time, "Sign in" once the account exists.
+ */
+export async function completeAuthModal(): Promise<void> {
+    const { email, password, exists } = getSyncAccount();
+    const form = $('#auth-modal-form');
+    await form.waitForDisplayed({ timeout: SYNC_ENABLEMENT_TIMEOUT_MS, timeoutMsg: 'Account sign-in form did not appear' });
+    if (!exists) {
+        await safeClick('#auth-mode-signup');
+        await browser.waitUntil(async () => (await $('#auth-submit').getText()) === 'Create account', {
+            timeout: 5_000,
+            timeoutMsg: 'Account form did not switch to Create account',
+        });
+    }
+    await setText('#auth-email-input', email);
+    await setText('#auth-password-input', password);
+    await safeClick('#auth-submit');
+    try {
+        await browser.waitUntil(async () => !(await form.isExisting()) || !(await form.isDisplayed().catch(() => false)), {
+            timeout: SYNC_ALERT_TIMEOUT_MS,
+            interval: 200,
+        });
+    } catch {
+        // Read the inline error only now, after the request had its chance to fail.
+        const inlineError = await $('#auth-modal-error').getText().catch(() => '');
+        throw new Error(`Signing in as ${email} did not finish: ${inlineError || 'no inline error shown'}`);
+    }
+    if (!exists) {
+        markSyncAccountCreated();
+    }
+}
 
 export async function openCloudSyncCard(): Promise<void> {
     if (!(await verifyActiveView('profile'))) {
@@ -170,7 +205,8 @@ async function dismissMergedStateReminderIfPresent(): Promise<boolean> {
     return true;
 }
 
-async function waitForSyncEnablementOverlay(timeout = SYNC_ENABLEMENT_TIMEOUT_MS): Promise<void> {
+// Long enough to include filling in the account form on the way.
+async function waitForSyncEnablementOverlay(timeout = SYNC_ENABLEMENT_TIMEOUT_MS + SYNC_ALERT_TIMEOUT_MS): Promise<void> {
     await browser.waitUntil(async () => {
         const overlayState = await browser.execute(() => {
             const overlays = Array.from(document.querySelectorAll('.modal-overlay.active')).reverse();
@@ -189,6 +225,9 @@ async function waitForSyncEnablementOverlay(timeout = SYNC_ENABLEMENT_TIMEOUT_MS
             };
 
             for (const overlay of overlays) {
+                if (isVisible('#auth-modal-form', overlay)) {
+                    return 'auth';
+                }
                 if (isVisible('#sync-enable-create', overlay)) {
                     return 'create';
                 }
@@ -203,6 +242,10 @@ async function waitForSyncEnablementOverlay(timeout = SYNC_ENABLEMENT_TIMEOUT_MS
             return null;
         });
 
+        if (overlayState === 'auth') {
+            await completeAuthModal();
+            return false;
+        }
         return overlayState !== null;
     }, {
         timeout,

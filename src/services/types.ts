@@ -2,7 +2,7 @@ import type {
     Media,
     ActivityLog,
     ActivitySummary,
-    GoogleDriveAuthSession,
+    AuthSession,
     DailyHeatmap,
     DashboardHeatmapYearRequest,
     DashboardHeatmapYearResponse,
@@ -45,7 +45,7 @@ export type {
     Media,
     ActivityLog,
     ActivitySummary,
-    GoogleDriveAuthSession,
+    AuthSession,
     DailyHeatmap,
     DashboardHeatmapYearRequest,
     DashboardHeatmapYearResponse,
@@ -137,8 +137,12 @@ export interface AppServices {
 
     // ── Cloud sync operations ────────────────────────────────────────────────
     getSyncStatus(): Promise<SyncStatus>;
-    connectGoogleDrive(): Promise<GoogleDriveAuthSession>;
-    disconnectGoogleDrive(): Promise<void>;
+    getAuthSession(): Promise<AuthSession | null>;
+    signUp(email: string, password: string): Promise<AuthSession>;
+    signIn(email: string, password: string): Promise<AuthSession>;
+    sendPasswordReset(email: string): Promise<void>;
+    signOut(): Promise<void>;
+    deleteAccount(password: string): Promise<void>;
     listRemoteSyncProfiles(): Promise<RemoteSyncProfileSummary[]>;
     previewAttachRemoteSyncProfile(profileId: string): Promise<SyncAttachPreview>;
     createRemoteSyncProfile(): Promise<SyncActionResult>;
@@ -222,6 +226,6 @@ export interface AppServices {
     supportsLocalHttpApi(): boolean;
     /** True when the runtime exposes desktop-style window chrome controls. */
     supportsWindowControls(): boolean;
-    /** True when this runtime can save the report card PNG (unsupported on Android). */
+    /** True when this runtime can save the report card PNG (unsupported on mobile runtimes). */
     supportsReportCardExport(): boolean;
 }

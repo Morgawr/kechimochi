@@ -24,6 +24,8 @@
     "e2e:web": "npm run e2e:seed && npm run web:build && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin web_server && wdio run e2e/wdio/wdio.web.conf.ts",
     "e2e:android": "npm run e2e:seed && npm run tauri -- android build --apk --debug && wdio run e2e/wdio/wdio.android.conf.ts",
     "e2e:test:desktop": "wdio run e2e/wdio/wdio.desktop.conf.ts",
+    "e2e:test:desktop:emulators": "firebase emulators:exec --project demo-kechimochi --only auth,firestore \"wdio run e2e/wdio/wdio.desktop.conf.ts\"",
+    "e2e:desktop:docker": "./scripts/e2e-desktop-docker.sh",
     "e2e:test:web": "wdio run e2e/wdio/wdio.web.conf.ts",
     "e2e:test:android": "wdio run e2e/wdio/wdio.android.conf.ts",
     "version:set": "node scripts/set-version.mjs",

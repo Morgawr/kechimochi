@@ -38,7 +38,7 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -127,7 +127,21 @@ jobs:
           maxColorRange: 100
           minColorRange: 0
 
+      - name: set up Java for the Firebase emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: install Firebase CLI (emulators)
+        # v16 needs Java 25; v15 runs on Java 21.
+        run: npm install -g firebase-tools@^15
+
       - name: build e2e debug binary
+        env:
+          # Bake emulator-safe values in, whatever secrets the runner has.
+          KECHIMOCHI_FIREBASE_PROJECT_ID: demo-kechimochi
+          KECHIMOCHI_FIREBASE_API_KEY: demo-api-key
         run: npm run e2e:build
 
       - name: seed e2e databases
@@ -137,7 +151,7 @@ jobs:
         env:
           E2E_MAX_INSTANCES: 2
           E2E_ISOLATE_DISPLAY: 1
-        run: npm run e2e:test:desktop
+        run: npm run e2e:test:desktop:emulators
 
       - name: upload e2e logs
         if: failure()
@@ -148,7 +162,7 @@ jobs:
           if-no-files-found: ignore
 
   e2e-web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -211,6 +225,5 @@ jobs:
       contents: read
     uses: ./.github/workflows/publish.yml
     secrets:
-      KECHIMOCHI_GOOGLE_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_ID }}
-      KECHIMOCHI_GOOGLE_CLIENT_SECRET: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_SECRET }}
-      KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID }}
+      KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+      KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}

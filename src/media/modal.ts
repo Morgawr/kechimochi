@@ -298,7 +298,7 @@ export async function showJitenSearchModal(media: Media): Promise<string | null>
                 <div style="margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 0.8rem;">
                     <div style="display: flex; flex-direction: column; gap: 0.4rem;">
                         <label style="font-size: 0.85rem; color: var(--text-secondary); font-weight: 500;">Alternatively, paste a direct link:</label>
-                        <input type="text" id="jiten-direct-link" placeholder="https://jiten.moe/decks/..." style="width: 100%; padding: 0.7rem 1rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: var(--bg-dark); color: var(--text-primary); outline: none; font-size: 0.9rem;" />
+                        <input type="text" id="jiten-direct-link" placeholder="https://jiten.moe/decks/..." style="width: 100%; padding: 0.7rem 1rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: var(--bg-dark); color: var(--text-primary); outline: none;" />
                     </div>
                     <div style="display: flex; justify-content: flex-end; gap: 1rem; margin-top: 0.5rem;">
                         <button class="btn btn-ghost" id="jiten-cancel" style="padding: 0.6rem 1.5rem;">Cancel</button>

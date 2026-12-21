@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     isThemeOverrideEnabled,
     getThemeOverrideValue,
@@ -13,6 +13,8 @@ describe('theme helpers', () => {
     beforeEach(() => {
         localStorage.clear();
         delete document.body.dataset.theme;
+        document.documentElement.style.colorScheme = '';
+        delete (globalThis as Record<string, unknown>).AndroidStatusBar;
     });
 
     describe('isThemeOverrideEnabled', () => {
@@ -78,10 +80,25 @@ describe('theme helpers', () => {
     });
 
     describe('applyTheme', () => {
-        it('sets body data-theme and updates the cache', () => {
+        it('sets body data-theme, updates colorScheme and cache, and is safe without AndroidStatusBar', () => {
             applyTheme('molokai');
             expect(document.body.dataset.theme).toBe('molokai');
             expect(localStorage.getItem(STORAGE_KEYS.THEME_CACHE)).toBe('molokai');
+            expect(document.documentElement.style.colorScheme).toBe('dark');
+
+            applyTheme('light');
+            expect(document.documentElement.style.colorScheme).toBe('light');
+        });
+
+        it('posts light/dark status to AndroidStatusBar when available', () => {
+            const postMessage = vi.fn();
+            (globalThis as Record<string, unknown>).AndroidStatusBar = { postMessage };
+
+            applyTheme('light');
+            applyTheme('dark');
+
+            expect(postMessage).toHaveBeenNthCalledWith(1, true);
+            expect(postMessage).toHaveBeenNthCalledWith(2, false);
         });
     });
 });

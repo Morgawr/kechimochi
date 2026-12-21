@@ -330,7 +330,7 @@ pub fn import_full_backup_from_reader_internal<R: Read + io::Seek>(
         PreparedFullBackupOutcome::RecoveryRequired { prepared, .. } => {
             let _ = fs::remove_dir_all(prepared.staging_dir);
             Err(
-                "The backup contains data that requires interactive database recovery. Import it from the Kechimochi app."
+                "The backup contains data that requires interactive database recovery. Import it from the AichiMochi app."
                     .to_string(),
             )
         }

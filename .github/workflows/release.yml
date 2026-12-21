@@ -11,7 +11,7 @@ env:
 
 jobs:
   validate-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -59,7 +59,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
   build-release-web-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: validate-release
     permissions:
       contents: read
@@ -226,7 +226,7 @@ jobs:
           path: release-web/kechimochi-web-macos-${{ needs.validate-release.outputs.version }}.zip
 
   build-release-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: validate-release
     permissions:
@@ -277,8 +277,8 @@ jobs:
       - name: build tauri app
         working-directory: ./src-tauri
         env:
-          KECHIMOCHI_GOOGLE_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_ID }}
-          KECHIMOCHI_GOOGLE_CLIENT_SECRET: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_SECRET }}
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
           ANYLINUX_LIB_SOURCE: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/2ad1bcd2c81b0d314b1435c08ae9d0196fedacc0/useful-tools/lib/anylinux.c
           TAURI_BUNDLER_NEW_APPIMAGE_FORMAT: 1
           VITE_APP_VERSION: ${{ needs.validate-release.outputs.version }}
@@ -329,8 +329,8 @@ jobs:
 
       - name: build tauri app
         env:
-          KECHIMOCHI_GOOGLE_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_ID }}
-          KECHIMOCHI_GOOGLE_CLIENT_SECRET: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_SECRET }}
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
           VITE_APP_VERSION: ${{ needs.validate-release.outputs.version }}
           VITE_APP_CHANNEL: release
           VITE_RELEASE_STAGE: ${{ needs.validate-release.outputs.release_stage }}
@@ -384,8 +384,8 @@ jobs:
 
       - name: build tauri app
         env:
-          KECHIMOCHI_GOOGLE_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_ID }}
-          KECHIMOCHI_GOOGLE_CLIENT_SECRET: ${{ secrets.KECHIMOCHI_GOOGLE_CLIENT_SECRET }}
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
           VITE_APP_VERSION: ${{ needs.validate-release.outputs.version }}
           VITE_APP_CHANNEL: release
           VITE_RELEASE_STAGE: ${{ needs.validate-release.outputs.release_stage }}
@@ -406,7 +406,7 @@ jobs:
           path: release-desktop/kechimochi-macos-${{ needs.validate-release.outputs.version }}.dmg
 
   build-release-android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: validate-release
     permissions:
       contents: read
@@ -447,7 +447,8 @@ jobs:
 
       - name: build android apk
         env:
-          KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_ANDROID_RELEASE_CLIENT_ID }}
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
           VITE_APP_VERSION: ${{ needs.validate-release.outputs.version }}
           VITE_APP_CHANNEL: release
           VITE_RELEASE_STAGE: ${{ needs.validate-release.outputs.release_stage }}
@@ -455,7 +456,8 @@ jobs:
 
       - name: build android app bundle
         env:
-          KECHIMOCHI_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.KECHIMOCHI_GOOGLE_ANDROID_RELEASE_CLIENT_ID }}
+          KECHIMOCHI_FIREBASE_API_KEY: ${{ secrets.KECHIMOCHI_FIREBASE_API_KEY }}
+          KECHIMOCHI_FIREBASE_PROJECT_ID: ${{ secrets.KECHIMOCHI_FIREBASE_PROJECT_ID }}
           VITE_APP_VERSION: ${{ needs.validate-release.outputs.version }}
           VITE_APP_CHANNEL: release
           VITE_RELEASE_STAGE: ${{ needs.validate-release.outputs.release_stage }}
@@ -520,7 +522,7 @@ jobs:
           retention-days: 14
 
   publish-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - validate-release
       - build-release-web-linux

@@ -576,20 +576,21 @@ export type JsonValue =
 
 export interface SyncStatus {
     state: SyncConnectionState;
-    google_authenticated: boolean;
+    authenticated: boolean;
     sync_profile_id: string | null;
     profile_name: string | null;
-    google_account_email: string | null;
+    account_email: string | null;
     last_sync_at: string | null;
     device_name: string | null;
     conflict_count: number;
     backup_size_bytes: number;
 }
 
-export interface GoogleDriveAuthSession {
+export interface AuthSession {
     device_id: string;
-    google_account_email: string | null;
-    access_token_expires_at: string | null;
+    uid: string;
+    email: string;
+    email_verified: boolean;
 }
 
 export interface RemoteSyncProfileSummary {
