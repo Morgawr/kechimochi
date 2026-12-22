@@ -32,11 +32,19 @@ type HealthSample = {
     importer: MetadataImporter;
     url: string;
     contract: MetadataContract;
+    ciBlock?: CiBlock;
+};
+
+// A site known to refuse GitHub-hosted runners. Only a failure matching `signature`
+// on CI is reported as blocked; any other failure is still unhealthy.
+type CiBlock = {
+    signature: RegExp;
+    reason: string;
 };
 
 type HealthResult = {
     name: string;
-    status: 'Healthy' | 'Unhealthy';
+    status: 'Healthy' | 'Unhealthy' | 'Blocked from CI';
     attempts: number;
     returnedFields: string;
     detail: string;
@@ -112,6 +120,9 @@ const samples: HealthSample[] = [
             Rating: { kind: 'number', minimum: 0, maximum: 5 },
             Author: TEXT,
         },
+    }, {
+        signature: /HTTP 503 for https:\/\/www\.cmoa\.jp\//,
+        reason: 'Cmoa serves GitHub-hosted runners an HTTP 503 block page; the same URL returns 200 from a residential connection',
     }),
     sample('Bookwalker', new BookwalkerImporter(), 'https://bookwalker.jp/de898cbc54-927d-428a-bfd3-20a0eaaaa6b1/', {
         title: EMPTY,
@@ -185,6 +196,16 @@ describe('daily importer infrastructure health', () => {
                 expect(metadata).toBeDefined();
             } catch (error) {
                 const detail = errorMessage(error);
+                if (isKnownCiBlock(healthSample, detail)) {
+                    healthResults.push({
+                        name: healthSample.name,
+                        status: 'Blocked from CI',
+                        attempts,
+                        returnedFields: 'Unavailable',
+                        detail: `${healthSample.ciBlock!.reason}. Last error: ${detail}`,
+                    });
+                    return;
+                }
                 healthResults.push({
                     name: healthSample.name,
                     status: 'Unhealthy',
@@ -206,11 +227,18 @@ afterAll(async () => {
     if (summaryPath) await appendFile(summaryPath, `${report}\n`, 'utf8');
 });
 
-function sample(name: string, importer: MetadataImporter, url: string, contract: MetadataContract): HealthSample {
+function sample(
+    name: string,
+    importer: MetadataImporter,
+    url: string,
+    contract: MetadataContract,
+    ciBlock?: CiBlock,
+): HealthSample {
     return {
         name,
         importer,
         url,
+        ciBlock,
         contract: {
             ...contract,
             extraData: {
@@ -219,6 +247,10 @@ function sample(name: string, importer: MetadataImporter, url: string, contract:
             },
         },
     };
+}
+
+function isKnownCiBlock(healthSample: HealthSample, detail: string): boolean {
+    return process.env.GITHUB_ACTIONS === 'true' && !!healthSample.ciBlock?.signature.test(detail);
 }
 
 function exact(value: string): FieldRule {
